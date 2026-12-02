@@ -22,10 +22,10 @@
 
 | 项 | 值 |
 |---|---|
-| Broker | `mqtts://mqtt.example.com:8883`（EMQX 5.8.9 + Let's Encrypt，1kalos 云主机） |
+| Broker | `mqtts://mqtt.example.com:8883`（EMQX 5.8.9 + Let's Encrypt，broker-host 云主机） |
 | 节点 | `node-a`（别名 `lead`）、`node-b`（别名 `peer`） |
 | 密码 | 存 `ctx.credentials`（grant 记录 `mqtt-bridge/<nodeId>`） |
-| 文档 | [1kalos 配置步骤](docs/EMQX.md) · [完整用法](docs/DETAIL.md) |
+| 文档 | [broker-host 配置步骤](docs/EMQX.md) · [完整用法](docs/DETAIL.md) |
 
 ## 目录
 

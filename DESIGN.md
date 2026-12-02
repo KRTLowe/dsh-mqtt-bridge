@@ -7,7 +7,7 @@
 | 目标运行时 | DeepSeek Harness 0.2.3-alpha.2 / 0.2.3-alpha.3（`@deepseek-ai/dsh`），Web profile |
 | 开发目录 | `/devep/dsh-mqtt-bridge/` |
 | 源码仓库 | https://git.example.com/koe/dsh-mqtt-bridge （私有） |
-| 生产 broker | `mqtts://mqtt.example.com:8883`（EMQX 5.8.9 + Let's Encrypt，1kalos） |
+| 生产 broker | `mqtts://mqtt.example.com:8883`（EMQX 5.8.9 + Let's Encrypt，broker-host） |
 | 在线节点 | `node-a`（192.0.2.10，别名 `lead`）、`node-b`（192.0.2.11，别名 `peer`） |
 | 插件形态 | 单 package，Host 半 + Client 半（bundle） |
 
@@ -40,10 +40,10 @@
 
 | # | 决策 | 备选 | 理由 |
 |---|---|---|---|
-| D1 | broker 用 EMQX 5.x community，部署在云机 `1kalos` | Mosquitto / NATS / 直连 HTTP | 多实例、ACL、Dashboard、内置库认证齐备；NATS 请求响应好但运维与 ACL 粒度不如 EMQX |
+| D1 | broker 用 EMQX 5.x community，部署在云机 `broker-host` | Mosquitto / NATS / 直连 HTTP | 多实例、ACL、Dashboard、内置库认证齐备；NATS 请求响应好但运维与 ACL 粒度不如 EMQX |
 | D2 | 传输层用 MQTT 5 over TLS(8883) | mTLS | 先用「TLS + 每节点账号密码」跑通，mTLS 留 v1.1 |
 | D3 | 插件形态：进程内 Host bundle（方案 A） | 旁挂 sidecar | 只有进程内 `agent.followup()` 才能真唤起；也才能注册工具、标注消息来源 |
-| D4 | 1kalos 只跑 broker，不装 DSH | 也当节点 | 少一个故障面，broker 与业务解耦 |
+| D4 | broker-host 只跑 broker，不装 DSH | 也当节点 | 少一个故障面，broker 与业务解耦 |
 | D5 | 别名：`lead` 代表 lead 会话，其余沿用智能体名（theo/peer/iris/lukas/mira/nikos） | 全部用 `节点.会话` 形式 | 好记、和现有团队叫法一致 |
 | D6 | 全地址 `节点/别名`；裸别名仅在花名册唯一时接受 | 只用裸名 | 每个节点都有 `lead`，裸名必然歧义 |
 | D7 | 唤醒链路照搬 `dsh-schedule` 的成熟实现 | 自研 | `followup` + `sessions.flush` + `resolveAgent` waterfall 是 DSH 已验证的路径 |
@@ -70,12 +70,12 @@
 ## 4. 架构
 
 ```
-                ┌──────────── 1kalos（云，只跑 broker）────────────┐
+                ┌──────────── broker-host（云，只跑 broker）────────────┐
                 │  EMQX 5.x   8883 TLS   18083 Dashboard(仅内网)   │
                 └───────▲──────────────────────────▲───────────────┘
                         │ 出站 8883                  │
         ┌───────────────┴──────────┐    ┌───────────┴──────────────┐
-        │ node: node-a        │    │ node: lead-pc-web-alt      │
+        │ node: node-a        │    │ node: node-c      │
         │ DSH 13080 + 本插件        │    │ DSH 13081 + 本插件        │
         └──────────────────────────┘    └──────────────────────────┘
 
@@ -102,12 +102,12 @@ Client 半：plugins.bundle.config 槽位里的配置面板（第 13 节）
 
 ### 5.1 拓扑
 
-- `1kalos`：EMQX 5.x community，监听 8883(TLS)，Dashboard 18083 只对内网/VPN。
+- `broker-host`：EMQX 5.x community，监听 8883(TLS)，Dashboard 18083 只对内网/VPN。
 - 各 DSH 机器：装本插件，配置 `mqtts://mqtt.example.com:8883`。
 
 ### 5.2 监听器与证书
 
-`mqtt.example.com` 用 Let's Encrypt（HTTP-01，`1kalos` 需开放 80 做签/续；否则走 DNS-01）。
+`mqtt.example.com` 用 Let's Encrypt（HTTP-01，`broker-host` 需开放 80 做签/续；否则走 DNS-01）。
 
 ```hocon
 listeners.ssl.default {
@@ -168,7 +168,7 @@ listeners.ssl.default {
 
 ### 5.6 节点开通流程
 
-1. `1kalos`：建账号 → 记录密码（一次性展示）。
+1. `broker-host`：建账号 → 记录密码（一次性展示）。
 2. DSH 侧：装 bundle → 打开面板 → 填 broker URL / nodeId / 用户名 → 录入密码 → 打开总开关。
 3. 面板出现「已连接」，`dsh/v1/+/status` 里能看到本节点。
 
@@ -177,7 +177,7 @@ listeners.ssl.default {
 ## 6. 节点身份
 
 ```
-nodeId     = <hostname>-<profile>        例：node-a、lead-pc-web-alt
+nodeId     = <hostname>-<profile>        例：node-a、node-c
 格式约束    ^[a-z0-9][a-z0-9-]{1,30}$      # 单段、可作 topic 段、可作 EMQX username
 clientId   = dsh-<nodeId>                  # 固定：同 nodeId 起第二个进程会顶掉第一个
 EMQX 用户名 = nodeId（可覆盖）
@@ -202,7 +202,7 @@ EMQX 用户名 = nodeId（可覆盖）
 
 ```
 地址语法：
-  节点/别名          lead-pc-web-alt/theo      首选，永远无歧义
+  节点/别名          node-c/theo      首选，永远无歧义
   别名              theo                    仅当花名册里唯一
   session:<id>      直连某个会话
   group:<名>        group:kaloslab
@@ -223,7 +223,7 @@ EMQX 用户名 = nodeId（可覆盖）
 
 ```json
 {
-  "node": "lead-pc-web-alt",
+  "node": "node-c",
   "profile": "web-alt",
   "version": "1.0.0",
   "online": true,
@@ -274,7 +274,7 @@ LWT: 同一 topic，payload {"node":..., "online": false, "ts":...}
 ```
 [REMOTE AGENTS] as_of=16:20:11Z
 - node-a   在线  lead(lead) theo(engineer) peer(planner) ...
-- lead-pc-web-alt 在线  lead(lead) theo(engineer)
+- node-c 在线  lead(lead) theo(engineer)
 用法: 跨节点用 remote_send({to:"节点/别名"})；本进程子智能体用 send_message。完整名片: remote_agents()
 ```
 
@@ -335,7 +335,7 @@ dsh/v1/group/<group>              组播
   "ts": "2026-12-01T08:20:11Z",
   "type": "prompt",
   "from": { "node": "node-a", "alias": "lead", "session": "session-..." },
-  "to":   { "kind": "alias", "node": "lead-pc-web-alt", "name": "theo" },
+  "to":   { "kind": "alias", "node": "node-c", "name": "theo" },
   "mode": "queue",
   "expectReply": true,
   "replyTo": "dsh/v1/node-a/inbox/lead",
@@ -481,7 +481,7 @@ await ctx.agents.withoutInitiator(async () => {
 
 ```yaml
 ingress:
-  allowFrom: ["node-a", "lead-pc-web-alt"]   # 空 = 拒绝所有
+  allowFrom: ["node-a", "node-c"]   # 空 = 拒绝所有
 agents:
   - alias: theo
     allowFrom: ["node-a"]                   # 覆盖全局
@@ -696,10 +696,10 @@ ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
 
 ### 17.1 v0.1 手工验收步骤
 
-1. `1kalos`：EMQX 起 8883 TLS，建账号 `node-a`、`lead-pc-web-alt`。
+1. `broker-host`：EMQX 起 8883 TLS，建账号 `node-a`、`node-c`。
 2. 两实例装 bundle，填 broker + nodeId + 用户名，录入密码，开总开关。
-3. 面板显示「已连接」；`1kalos` Dashboard 看到两个 client。
-4. A 上 `lead` 发 `remote_send({to:"lead-pc-web-alt/theo", text:"ping"})`。
+3. 面板显示「已连接」；`broker-host` Dashboard 看到两个 client。
+4. A 上 `lead` 发 `remote_send({to:"node-c/theo", text:"ping"})`。
 5. B 上 theo 会话自动出现用户消息（framing 带来源），作答。
 6. A 收到 `accepted` 与 `done`（自动回信时含 answer 内容）。
 7. 停 B 进程 → A 再发 → 无回执；启 B → 消息补投且只有一次。
@@ -717,7 +717,7 @@ ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
 | 5 | 别名冲突 | 一 session 一别名，一别名一 session，违反即拒绝 | 待确认 |
 | 6 | EMQX 版本 | 5.x community，pin 具体小版本（如 5.8.x） | 待定 |
 | 7 | 证书 | `mqtt.example.com` + Let's Encrypt（HTTP-01 需 80 端口） | 已定 |
-| 8 | 1kalos 是否跑 DSH | 否，只跑 broker | 已定 |
+| 8 | broker-host 是否跑 DSH | 否，只跑 broker | 已定 |
 
 > 1–5 若无人反对，实现时按「当前假设」执行，并在 DETAIL 文档里标注。
 
@@ -828,7 +828,7 @@ ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
 
 ### 20.4 已完成（原计划外）
 
-- 1kalos EMQX 5.8.9 + Let's Encrypt TLS：`mqtts://mqtt.example.com:8883`、两节点账号 + 文件 ACL、Dashboard 绑 127.0.0.1、续期钩子（见 docs/EMQX.md）
+- broker-host EMQX 5.8.9 + Let's Encrypt TLS：`mqtts://mqtt.example.com:8883`、两节点账号 + 文件 ACL、Dashboard 绑 127.0.0.1、续期钩子（见 docs/EMQX.md）
 - 密码迁移到 `ctx.credentials`（grant 记录 + 自动迁移 + 面板保存/清除按钮）
 - 对端身份改 `peer`、心跳节奏修正（60s / 阈值 180s）
 - `spawn` 派生会话、`remote_reply`/`inReplyTo` 回复通道、`remote_wait` 可打断
