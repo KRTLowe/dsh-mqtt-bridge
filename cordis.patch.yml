@@ -1,0 +1,5 @@
+# dsh-mqtt-bridge bundle patch layer: 插一行 Host 半。
+# 真实配置在 $DSH_HOME/mqtt-bridge/config.json（由插件配置面板维护）。
+- insert:
+    - id: mqtt-bridge
+      name: 'dsh-mqtt-bridge'

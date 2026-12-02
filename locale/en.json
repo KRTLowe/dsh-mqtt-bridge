@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Remote bridge (MQTT)",
+    "description": "Delivers messages between DSH instances across processes and machines over MQTT, waking target sessions, with a roster, receipts and auto-replies. Configured from Settings.",
+    "detail": "docs/DETAIL.md"
+  }
+}

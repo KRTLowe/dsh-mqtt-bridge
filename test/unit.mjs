@@ -1,0 +1,202 @@
+/**
+ * 纯逻辑单测：配置、信封、路由、去重账本、地址解析。
+ * 用法：node --test test/ 或 node test/unit.mjs
+ */
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'mqtt-bridge-test-'))
+
+const { validateConfig, deriveNodeId, saveConfig, loadConfig, sanitizeNodeId } = await import('../lib/config.js')
+const { createEnvelope, validateEnvelope, renderFraming, parseAddress, assistantText } = await import('../lib/envelope.js')
+const { resolveTargets, classifyTopic } = await import('../lib/router.js')
+const { Ledger, RingLog, RateLimiter } = await import('../lib/store.js')
+const { Bridge } = await import('../lib/bridge.js')
+
+const results = []
+function check(name, fn) {
+  try {
+    fn()
+    results.push({ name, ok: true })
+    console.log(`PASS  ${name}`)
+  } catch (error) {
+    results.push({ name, ok: false, detail: String(error?.message || error) })
+    console.log(`FAIL  ${name}: ${String(error?.message || error)}`)
+  }
+}
+
+check('nodeId 推导与清洗', () => {
+  assert.equal(sanitizeNodeId('Node-A'), 'node-a')
+  assert.equal(sanitizeNodeId('Node A/Web!'), 'node-a-web')
+  assert.match(deriveNodeId(''), /^[a-z0-9][a-z0-9-]+$/)
+  assert.equal(deriveNodeId('My Node'), 'my-node')
+})
+
+check('配置：默认值 + 别名冲突拒绝', () => {
+  const ok = validateConfig({ agents: [{ alias: 'lead', sessionId: 's1' }, { alias: 'theo', sessionId: 's2' }] })
+  assert.equal(ok.ok, true)
+  assert.equal(ok.value.agents.length, 2)
+  const dupSession = validateConfig({ agents: [{ alias: 'a', sessionId: 's1' }, { alias: 'b', sessionId: 's1' }] })
+  assert.equal(dupSession.ok, false)
+  const dupAlias = validateConfig({ agents: [{ alias: 'a', sessionId: 's1' }, { alias: 'a', sessionId: 's2' }] })
+  assert.equal(dupAlias.ok, false)
+  const unknown = validateConfig({ nope: 1 })
+  assert.equal(unknown.ok, false)
+})
+
+check('配置：保存与读回（0600）', () => {
+  const saved = saveConfig({ enabled: true, brokerUrl: 'mqtt://127.0.0.1:1883', allowFrom: ['n1'] })
+  assert.equal(saved.ok, true)
+  const loaded = loadConfig()
+  assert.equal(loaded.value.enabled, true)
+  assert.deepEqual(loaded.value.allowFrom, ['n1'])
+  const raw = readFileSync(loaded.path, 'utf8')
+  assert.match(raw, /"enabled": true/)
+})
+
+check('信封：生成/校验/拒绝', () => {
+  const env = createEnvelope({
+    type: 'prompt',
+    from: { node: 'a', alias: 'lead' },
+    to: { kind: 'alias', node: 'b', name: 'theo' },
+    body: { text: 'hi' },
+  })
+  assert.equal(validateEnvelope(env).ok, true)
+  assert.equal(validateEnvelope({ ...env, v: 2 }).ok, false)
+  assert.equal(validateEnvelope({ ...env, type: 'nope' }).ok, false)
+  assert.equal(validateEnvelope({ ...env, body: {} }).ok, false)
+  assert.equal(validateEnvelope({ ...env, from: {} }).ok, false)
+})
+
+check('framing 带上来路与回信地址', () => {
+  const env = createEnvelope({
+    type: 'prompt',
+    from: { node: 'a', alias: 'lead', session: 's' },
+    to: { kind: 'alias', node: 'b', name: 'theo' },
+    replyTo: 'dsh/v1/a/inbox/lead',
+    correlationId: 'c1',
+    expectReply: true,
+    body: { text: '正文' },
+  })
+  const text = renderFraming(env)
+  assert.match(text, /\[REMOTE MESSAGE\]/)
+  assert.match(text, /from_node: a/)
+  assert.match(text, /reply_to: dsh\/v1\/a\/inbox\/lead/)
+  assert.match(text, /expect_reply: true/)
+  assert.match(text, /正文$/)
+})
+
+check('地址解析', () => {
+  assert.deepEqual(parseAddress('node-a/theo'), { kind: 'alias', node: 'node-a', name: 'theo', raw: 'node-a/theo' })
+  assert.equal(parseAddress('theo').kind, 'alias')
+  assert.equal(parseAddress('session:abc').sessionId, 'abc')
+  assert.equal(parseAddress('group:kaloslab').name, 'kaloslab')
+})
+
+check('路由：alias / session / group / 未知', () => {
+  const agents = [
+    { alias: 'lead', sessionId: 's1', mode: 'queue' },
+    { alias: 'theo', sessionId: 's2', mode: 'steer' },
+  ]
+  const groups = [{ name: 'kaloslab', members: ['lead', 'theo'] }]
+  const ctx = { nodeId: 'n1', agents, groups }
+  const aliasTarget = resolveTargets(createEnvelope({ type: 'prompt', from: { node: 'x' }, to: { kind: 'alias', node: 'n1', name: 'theo' }, body: { text: '' } }), ctx)
+  assert.equal(aliasTarget.ok, true)
+  assert.equal(aliasTarget.targets[0].sessionId, 's2')
+  assert.equal(aliasTarget.targets[0].mode, 'steer')
+
+  const group = resolveTargets(createEnvelope({ type: 'prompt', from: { node: 'x' }, to: { kind: 'group', name: 'kaloslab' }, body: { text: '' } }), { ...ctx, isGroupTopic: true })
+  assert.equal(group.ok, true)
+  assert.equal(group.targets.length, 2)
+
+  const unknown = resolveTargets(createEnvelope({ type: 'prompt', from: { node: 'x' }, to: { kind: 'alias', name: 'ghost' }, body: { text: '' } }), ctx)
+  assert.equal(unknown.ok, false)
+  assert.equal(unknown.code, 'unknown-alias')
+  assert.deepEqual(unknown.candidates, ['n1/lead', 'n1/theo'])
+
+  const wrongNode = resolveTargets(createEnvelope({ type: 'prompt', from: { node: 'x' }, to: { kind: 'alias', node: 'n2', name: 'lead' }, body: { text: '' } }), ctx)
+  assert.equal(wrongNode.code, 'wrong-node')
+})
+
+check('主题分类', () => {
+  assert.equal(classifyTopic('dsh/v1/n1/inbox/lead', 'dsh/v1', 'n1').kind, 'inbox')
+  assert.equal(classifyTopic('dsh/v1/n1/status', 'dsh/v1', 'n1').kind, 'status')
+  assert.equal(classifyTopic('dsh/v1/n2/receipt/abc', 'dsh/v1', 'n1').address, 'abc')
+  assert.equal(classifyTopic('dsh/v1/group/g1', 'dsh/v1', 'n1').group, 'g1')
+})
+
+check('去重账本：落盘与恢复', () => {
+  const file = join(process.env.DSH_HOME, 'ledger.json')
+  const ledger = new Ledger({ file })
+  ledger.load()
+  ledger.add('m1')
+  assert.equal(ledger.has('m1'), true)
+  ledger.flush()
+  const again = new Ledger({ file })
+  again.load()
+  assert.equal(again.has('m1'), true)
+  assert.equal(again.has('m2'), false)
+})
+
+check('限速器', () => {
+  const limiter = new RateLimiter(2)
+  assert.equal(limiter.take('a'), true)
+  assert.equal(limiter.take('a'), true)
+  assert.equal(limiter.take('a'), false)
+  assert.equal(limiter.take('b'), true)
+})
+
+check('环形缓冲与 assistant 文本提取', () => {
+  const log = new RingLog(3)
+  log.push({ x: 1 })
+  log.push({ x: 2 })
+  log.push({ x: 3 })
+  log.push({ x: 4 })
+  assert.equal(log.list(2).length, 2)
+  assert.equal(log.list(2)[1].x, 4)
+  const text = assistantText({ role: 'assistant', content: [{ type: 'text', text: 'hello' }, { type: 'image' }, { type: 'text', text: 'world' }] })
+  assert.equal(text, 'hello\nworld')
+})
+
+check('Bridge 纯逻辑：地址解析与状态快照', () => {
+  const bridge = new Bridge({ agent: {}, session: {} }, { version: 'test', profile: 'web' })
+  bridge.loadConfiguration()
+  bridge.config = {
+    ...bridge.config,
+    nodeId: 'n1',
+    enabled: false,
+    topicPrefix: 'dsh/v1',
+    agents: [{ alias: 'lead', sessionId: 's1', mode: 'queue', tags: [], allowFrom: [], role: '', createCwd: '', createPreset: '' }],
+    groups: [{ name: 'kaloslab', members: ['lead'] }],
+  }
+  bridge.nodeId = 'n1'
+  bridge.topicPrefix = 'dsh/v1'
+  const direct = bridge.resolveOutboundAddress('node-b/theo')
+  assert.equal(direct.topic, 'dsh/v1/node-b/inbox/theo')
+  assert.deepEqual(direct.envelopeTarget, { kind: 'alias', node: 'node-b', name: 'theo' })
+  const group = bridge.resolveOutboundAddress('group:kaloslab')
+  assert.equal(group.topic, 'dsh/v1/group/kaloslab')
+  const local = bridge.resolveOutboundAddress('lead')
+  assert.equal(local.topic, 'dsh/v1/n1/inbox/lead')
+  assert.throws(() => bridge.resolveOutboundAddress('ghost'), /unknown address/)
+  assert.equal(bridge.aliasForSession('s1'), 'lead')
+  assert.equal(bridge.isAllowed('node-b'), false)
+  const snapshot = bridge.statusSnapshot()
+  assert.equal(snapshot.enabled, false)
+  assert.equal(snapshot.nodeId, 'n1')
+  assert.equal(snapshot.aliases[0].alias, 'lead')
+})
+
+check('Bridge：状态信封的 to 反解', () => {
+  const bridge = new Bridge({}, { version: 'test', profile: 'web' })
+  bridge.topicPrefix = 'dsh/v1'
+  bridge.nodeId = 'n1'
+  assert.deepEqual(bridge.addressToTarget('dsh/v1/n2/inbox/session:abc'), { kind: 'session', sessionId: 'abc', node: 'n2' })
+  assert.deepEqual(bridge.addressToTarget('dsh/v1/n2/inbox/theo'), { kind: 'alias', node: 'n2', name: 'theo' })
+})
+
+const failed = results.filter((item) => !item.ok)
+console.log(`\n=== ${results.length - failed.length}/${results.length} passed`)
+process.exit(failed.length === 0 ? 0 : 1)

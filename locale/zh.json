@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "远程桥（MQTT）",
+    "description": "用 MQTT 在跨进程、跨机器的 DSH 实例之间投递消息并唤起会话：带花名册发现、回执与自动回信，配置面板就在设置页。",
+    "detail": "docs/DETAIL.md"
+  }
+}
