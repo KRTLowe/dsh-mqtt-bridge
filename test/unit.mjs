@@ -29,7 +29,7 @@ function check(name, fn) {
 }
 
 check('nodeId 推导与清洗', () => {
-  assert.equal(sanitizeNodeId('Kaya-PC/Web!'), 'node-a')
+  assert.equal(sanitizeNodeId('Node-A/Web!'), 'node-a-web')
   assert.match(deriveNodeId(''), /^[a-z0-9][a-z0-9-]+$/)
   assert.equal(deriveNodeId('My Node'), 'my-node')
 })
