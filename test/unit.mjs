@@ -236,6 +236,15 @@ check('Bridge：remote_reply 后不再自动回信（待答队列摘除）', () 
   assert.equal(bridge.pendingTurns.has('s1'), false, '全部摘完应清理空队列')
 })
 
+check('Router：auto 别名的 lastSessionId 会带到投递目标', () => {
+  const result = resolveTargets(
+    { to: { kind: 'alias', node: 'n1', name: 'a' }, mode: 'queue' },
+    { nodeId: 'n1', agents: [{ alias: 'a', sessionId: 'auto', lastSessionId: 'session-x', mode: 'queue' }] },
+  )
+  assert.equal(result.ok, true)
+  assert.equal(result.targets[0].lastSessionId, 'session-x')
+})
+
 const failed = results.filter((item) => !item.ok)
 console.log(`\n=== ${results.length - failed.length}/${results.length} passed`)
 process.exit(failed.length === 0 ? 0 : 1)

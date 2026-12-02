@@ -815,7 +815,8 @@ ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
 18. **MQTT DISCONNECT 必须走重连**：早期 `PACKET.DISCONNECT` 分支只把 `socket` 置空就返回，`state` 仍留 `connected`，于是 `publish` 一直对 `null` 写、keepalive 一直跳过，**永久假死**（实测卡了 69 分钟，期间对端消息全丢、自己状态不再发布）。现在 DISCONNECT 调 `fail()` 进入 `reconnecting`，并新增 `requireSocket()`：state 声称已连接但 socket 为空时立即判为断线并重连。触发源是 broker 的 `0x8d`（Keep Alive timeout）。
 19. **重连时不要重复 SUBSCRIBE**：CONNACK 已按保存的订阅表自动重订阅，`Bridge` 的 `connected` 回调又订阅一次，导致 broker 重复推送 retained 状态（实测同一节点一次启动刷 5 条花名册日志）。现在订阅表非空时跳过第二次订阅。
 20. **显式回复后不再自动回信**：`remote_reply` 发过 answer 后，要从该会话的待答队列里摘掉对应 correlationId，否则回合结束的自动回信会再发一遍，对端收到两条完全相同的 answer（实测复现）。新增 `dropPendingTurn()`，只摘命中的那条，队列里其他待答消息不受影响。
-21. **去重账本**：实现为 JSON 文件（`config.json.ledger`），未用 `ctx.storageDomain`（少一个依赖面）；语义不变：投递前先落盘。
+21. **重启后不再凭空新建会话**：`auto` 别名依赖 `sessions.list()` 挑会话，而某些实例（peer 的 alpha.3）在重启后该方法**始终返回空**，于是每条消息都新建一个会话。现在投递层在解析不到会话时先回退到配置里记住的 `lastSessionId`，用 `activateSession()` 直接恢复它；只有恢复失败才新建。配套修了 `toTarget()` 没把 `lastSessionId` 带进目标对象的问题。
+22. **去重账本**：实现为 JSON 文件（`config.json.ledger`），未用 `ctx.storageDomain`（少一个依赖面）；语义不变：投递前先落盘。
 
 ### 20.3 已验证的端到端场景
 
