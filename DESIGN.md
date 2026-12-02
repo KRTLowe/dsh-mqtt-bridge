@@ -75,7 +75,7 @@
                 └───────▲──────────────────────────▲───────────────┘
                         │ 出站 8883                  │
         ┌───────────────┴──────────┐    ┌───────────┴──────────────┐
-        │ node: node-a        │    │ node: node-c      │
+        │ node: node-a        │    │ node: lead-pc-web-alt      │
         │ DSH 13080 + 本插件        │    │ DSH 13081 + 本插件        │
         └──────────────────────────┘    └──────────────────────────┘
 
@@ -177,7 +177,7 @@ listeners.ssl.default {
 ## 6. 节点身份
 
 ```
-nodeId     = <hostname>-<profile>        例：node-a、node-c
+nodeId     = <hostname>-<profile>        例：node-a、lead-pc-web-alt
 格式约束    ^[a-z0-9][a-z0-9-]{1,30}$      # 单段、可作 topic 段、可作 EMQX username
 clientId   = dsh-<nodeId>                  # 固定：同 nodeId 起第二个进程会顶掉第一个
 EMQX 用户名 = nodeId（可覆盖）
@@ -202,7 +202,7 @@ EMQX 用户名 = nodeId（可覆盖）
 
 ```
 地址语法：
-  节点/别名          node-c/theo      首选，永远无歧义
+  节点/别名          lead-pc-web-alt/theo      首选，永远无歧义
   别名              theo                    仅当花名册里唯一
   session:<id>      直连某个会话
   group:<名>        group:kaloslab
@@ -223,7 +223,7 @@ EMQX 用户名 = nodeId（可覆盖）
 
 ```json
 {
-  "node": "node-c",
+  "node": "lead-pc-web-alt",
   "profile": "web-alt",
   "version": "1.0.0",
   "online": true,
@@ -274,7 +274,7 @@ LWT: 同一 topic，payload {"node":..., "online": false, "ts":...}
 ```
 [REMOTE AGENTS] as_of=16:20:11Z
 - node-a   在线  lead(lead) theo(engineer) peer(planner) ...
-- node-c 在线  lead(lead) theo(engineer)
+- lead-pc-web-alt 在线  lead(lead) theo(engineer)
 用法: 跨节点用 remote_send({to:"节点/别名"})；本进程子智能体用 send_message。完整名片: remote_agents()
 ```
 
@@ -335,7 +335,7 @@ dsh/v1/group/<group>              组播
   "ts": "2026-12-01T08:20:11Z",
   "type": "prompt",
   "from": { "node": "node-a", "alias": "lead", "session": "session-..." },
-  "to":   { "kind": "alias", "node": "node-c", "name": "theo" },
+  "to":   { "kind": "alias", "node": "lead-pc-web-alt", "name": "theo" },
   "mode": "queue",
   "expectReply": true,
   "replyTo": "dsh/v1/node-a/inbox/lead",
@@ -481,7 +481,7 @@ await ctx.agents.withoutInitiator(async () => {
 
 ```yaml
 ingress:
-  allowFrom: ["node-a", "node-c"]   # 空 = 拒绝所有
+  allowFrom: ["node-a", "lead-pc-web-alt"]   # 空 = 拒绝所有
 agents:
   - alias: theo
     allowFrom: ["node-a"]                   # 覆盖全局
@@ -696,10 +696,10 @@ ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
 
 ### 17.1 v0.1 手工验收步骤
 
-1. `broker-host`：EMQX 起 8883 TLS，建账号 `node-a`、`node-c`。
+1. `broker-host`：EMQX 起 8883 TLS，建账号 `node-a`、`lead-pc-web-alt`。
 2. 两实例装 bundle，填 broker + nodeId + 用户名，录入密码，开总开关。
 3. 面板显示「已连接」；`broker-host` Dashboard 看到两个 client。
-4. A 上 `lead` 发 `remote_send({to:"node-c/theo", text:"ping"})`。
+4. A 上 `lead` 发 `remote_send({to:"lead-pc-web-alt/theo", text:"ping"})`。
 5. B 上 theo 会话自动出现用户消息（framing 带来源），作答。
 6. A 收到 `accepted` 与 `done`（自动回信时含 answer 内容）。
 7. 停 B 进程 → A 再发 → 无回执；启 B → 消息补投且只有一次。
@@ -812,7 +812,9 @@ ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
 15. **阻塞等待可被打断**：`remote_wait` 挂着时若有新消息投给同一会话，等待立即返回 `{interrupted, by}`，该消息作为工具结果交付且不再单独投递；原 correlationId 的答案若稍后到达进缓存，再次 `remote_wait` 立刻命中。避免「一条等待把整段对话堵死」。
 16. **忙时投递默认 steer**：早期为了消除「输入框排队消息」的重复显示，所有忙时投递都扣住等空闲（hold）；实测副作用是对方在干长任务时**收不到消息**，且 answer 也排到下一回合导致 `remote_wait` 收不到回信。现在默认 `busyDelivery: 'steer'`（插进当前回合 next-step，下一步前可见），hold 降级为显式选项；answer 投递同样忙时 steer。
 17. **花名册提示文本必须只随内容变化**：早期把 `asOf`（毫秒时间戳）和 `busy` 写进系统提示那一节，DSH 的 admission 用纯文本比较决定是否重发（`dsh-system-prompt/src/admission.ts:113`），于是**每一步**都判定「这一节变了」并插入一条 “The following replaces …”。实测本会话 609 条花名册注入里只有 18 种内容（约 34 倍冗余、约 10 万 token）。现在去掉时间戳与 busy：要看忙闲/心跳请调 `remote_agents()`，那里仍然带这些实时字段。
-18. **去重账本**：实现为 JSON 文件（`config.json.ledger`），未用 `ctx.storageDomain`（少一个依赖面）；语义不变：投递前先落盘。
+18. **MQTT DISCONNECT 必须走重连**：早期 `PACKET.DISCONNECT` 分支只把 `socket` 置空就返回，`state` 仍留 `connected`，于是 `publish` 一直对 `null` 写、keepalive 一直跳过，**永久假死**（实测卡了 69 分钟，期间对端消息全丢、自己状态不再发布）。现在 DISCONNECT 调 `fail()` 进入 `reconnecting`，并新增 `requireSocket()`：state 声称已连接但 socket 为空时立即判为断线并重连。触发源是 broker 的 `0x8d`（Keep Alive timeout）。
+19. **重连时不要重复 SUBSCRIBE**：CONNACK 已按保存的订阅表自动重订阅，`Bridge` 的 `connected` 回调又订阅一次，导致 broker 重复推送 retained 状态（实测同一节点一次启动刷 5 条花名册日志）。现在订阅表非空时跳过第二次订阅。
+20. **去重账本**：实现为 JSON 文件（`config.json.ledger`），未用 `ctx.storageDomain`（少一个依赖面）；语义不变：投递前先落盘。
 
 ### 20.3 已验证的端到端场景
 

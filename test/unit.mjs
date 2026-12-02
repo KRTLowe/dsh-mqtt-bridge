@@ -14,6 +14,7 @@ const { createEnvelope, validateEnvelope, renderFraming, parseAddress, assistant
 const { resolveTargets, classifyTopic } = await import('../lib/router.js')
 const { Ledger, RingLog, RateLimiter } = await import('../lib/store.js')
 const { Bridge } = await import('../lib/bridge.js')
+const { MqttConnection } = await import('../lib/mqtt.js')
 
 const results = []
 function check(name, fn) {
@@ -28,8 +29,7 @@ function check(name, fn) {
 }
 
 check('nodeId 推导与清洗', () => {
-  assert.equal(sanitizeNodeId('Node-A'), 'node-a')
-  assert.equal(sanitizeNodeId('Node A/Web!'), 'node-a-web')
+  assert.equal(sanitizeNodeId('Kaya-PC/Web!'), 'node-a')
   assert.match(deriveNodeId(''), /^[a-z0-9][a-z0-9-]+$/)
   assert.equal(deriveNodeId('My Node'), 'my-node')
 })
@@ -195,6 +195,30 @@ check('Bridge：状态信封的 to 反解', () => {
   bridge.nodeId = 'n1'
   assert.deepEqual(bridge.addressToTarget('dsh/v1/n2/inbox/session:abc'), { kind: 'session', sessionId: 'abc', node: 'n2' })
   assert.deepEqual(bridge.addressToTarget('dsh/v1/n2/inbox/theo'), { kind: 'alias', node: 'n2', name: 'theo' })
+})
+
+check('MqttConnection：DISCONNECT 后必须进入重连而不是假 connected', () => {
+  const conn = new MqttConnection({ url: 'mqtts://example.invalid:8883', clientId: 't', keepaliveSec: 30 })
+  conn.on('error', () => {})
+  conn.stopped = false // 模拟已 start() 的连接
+  conn.state = 'connected'
+  conn.socket = null
+  // 服务端 DISCONNECT（0x8d = keep alive timeout）
+  conn.dispatch(0xe0, Buffer.from([0x8d]))
+  assert.equal(conn.state, 'reconnecting', 'DISCONNECT 应触发重连状态')
+  assert.match(String(conn.lastError), /server disconnect: 0x8d/)
+  conn.stop()
+})
+
+check('MqttConnection：socket 丢失时 publish 立即失败并触发重连', async () => {
+  const conn = new MqttConnection({ url: 'mqtts://example.invalid:8883', clientId: 't2', keepaliveSec: 30 })
+  conn.on('error', () => {})
+  conn.stopped = false
+  conn.state = 'connected'
+  conn.socket = null
+  await assert.rejects(() => conn.publish('a/b', 'x', { qos: 1 }), /socket missing|connection lost/)
+  assert.equal(conn.state, 'reconnecting', 'socket 丢失应触发重连状态')
+  conn.stop()
 })
 
 const failed = results.filter((item) => !item.ok)
