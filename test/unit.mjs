@@ -221,6 +221,21 @@ check('MqttConnection：socket 丢失时 publish 立即失败并触发重连', a
   conn.stop()
 })
 
+check('Bridge：remote_reply 后不再自动回信（待答队列摘除）', () => {
+  const bridge = new Bridge({}, { version: 'test', profile: 'web' })
+  bridge.pendingTurns = new Map()
+  const env = { id: 'm1', correlationId: 'c1' }
+  bridge.trackPendingTurn('s1', env)
+  bridge.trackPendingTurn('s1', { id: 'm2', correlationId: 'c2' })
+  assert.equal(bridge.pendingTurns.get('s1').length, 2)
+  bridge.dropPendingTurn('s1', 'c1')
+  const left = bridge.pendingTurns.get('s1')
+  assert.equal(left.length, 1, '只应摘掉已回复的那条')
+  assert.equal(left[0].env.correlationId, 'c2')
+  bridge.dropPendingTurn('s1', 'c2')
+  assert.equal(bridge.pendingTurns.has('s1'), false, '全部摘完应清理空队列')
+})
+
 const failed = results.filter((item) => !item.ok)
 console.log(`\n=== ${results.length - failed.length}/${results.length} passed`)
 process.exit(failed.length === 0 ? 0 : 1)

@@ -814,7 +814,8 @@ ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
 17. **花名册提示文本必须只随内容变化**：早期把 `asOf`（毫秒时间戳）和 `busy` 写进系统提示那一节，DSH 的 admission 用纯文本比较决定是否重发（`dsh-system-prompt/src/admission.ts:113`），于是**每一步**都判定「这一节变了」并插入一条 “The following replaces …”。实测本会话 609 条花名册注入里只有 18 种内容（约 34 倍冗余、约 10 万 token）。现在去掉时间戳与 busy：要看忙闲/心跳请调 `remote_agents()`，那里仍然带这些实时字段。
 18. **MQTT DISCONNECT 必须走重连**：早期 `PACKET.DISCONNECT` 分支只把 `socket` 置空就返回，`state` 仍留 `connected`，于是 `publish` 一直对 `null` 写、keepalive 一直跳过，**永久假死**（实测卡了 69 分钟，期间对端消息全丢、自己状态不再发布）。现在 DISCONNECT 调 `fail()` 进入 `reconnecting`，并新增 `requireSocket()`：state 声称已连接但 socket 为空时立即判为断线并重连。触发源是 broker 的 `0x8d`（Keep Alive timeout）。
 19. **重连时不要重复 SUBSCRIBE**：CONNACK 已按保存的订阅表自动重订阅，`Bridge` 的 `connected` 回调又订阅一次，导致 broker 重复推送 retained 状态（实测同一节点一次启动刷 5 条花名册日志）。现在订阅表非空时跳过第二次订阅。
-20. **去重账本**：实现为 JSON 文件（`config.json.ledger`），未用 `ctx.storageDomain`（少一个依赖面）；语义不变：投递前先落盘。
+20. **显式回复后不再自动回信**：`remote_reply` 发过 answer 后，要从该会话的待答队列里摘掉对应 correlationId，否则回合结束的自动回信会再发一遍，对端收到两条完全相同的 answer（实测复现）。新增 `dropPendingTurn()`，只摘命中的那条，队列里其他待答消息不受影响。
+21. **去重账本**：实现为 JSON 文件（`config.json.ledger`），未用 `ctx.storageDomain`（少一个依赖面）；语义不变：投递前先落盘。
 
 ### 20.3 已验证的端到端场景
 
