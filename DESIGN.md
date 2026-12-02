@@ -5,9 +5,9 @@
 | 状态 | **已实现并部署**（v0.2.0，2026-12-02） |
 | 版本 | v3.0（实现版；设计稿 v2.3 的决策保留，落地偏差见第 20 节） |
 | 目标运行时 | DeepSeek Harness 0.2.3-alpha.2 / 0.2.3-alpha.3（`@deepseek-ai/dsh`），Web profile |
-| 开发目录 | `./` |
-| 源码仓库 | https://git.example.com/you/dsh-mqtt-bridge （私有） |
-| 生产 broker | `mqtts://mqtt.example.com:8883`（EMQX 5.8.9 + Let's Encrypt，broker-host） |
+| 开发目录 | `/devep/dsh-mqtt-bridge/` |
+| 源码仓库 | https://git.example.com/koe/dsh-mqtt-bridge （私有） |
+| 生产 broker | `mqtts://mqtt.example.com:8883`（EMQX 5.8.9 + Let's Encrypt，1kalos） |
 | 在线节点 | `node-a`（192.0.2.10，别名 `lead`）、`node-b`（192.0.2.11，别名 `peer`） |
 | 插件形态 | 单 package，Host 半 + Client 半（bundle） |
 
@@ -40,10 +40,10 @@
 
 | # | 决策 | 备选 | 理由 |
 |---|---|---|---|
-| D1 | broker 用 EMQX 5.x community，部署在云机 `broker-host` | Mosquitto / NATS / 直连 HTTP | 多实例、ACL、Dashboard、内置库认证齐备；NATS 请求响应好但运维与 ACL 粒度不如 EMQX |
+| D1 | broker 用 EMQX 5.x community，部署在云机 `1kalos` | Mosquitto / NATS / 直连 HTTP | 多实例、ACL、Dashboard、内置库认证齐备；NATS 请求响应好但运维与 ACL 粒度不如 EMQX |
 | D2 | 传输层用 MQTT 5 over TLS(8883) | mTLS | 先用「TLS + 每节点账号密码」跑通，mTLS 留 v1.1 |
 | D3 | 插件形态：进程内 Host bundle（方案 A） | 旁挂 sidecar | 只有进程内 `agent.followup()` 才能真唤起；也才能注册工具、标注消息来源 |
-| D4 | broker-host 只跑 broker，不装 DSH | 也当节点 | 少一个故障面，broker 与业务解耦 |
+| D4 | 1kalos 只跑 broker，不装 DSH | 也当节点 | 少一个故障面，broker 与业务解耦 |
 | D5 | 别名：`lead` 代表 lead 会话，其余沿用智能体名（theo/peer/iris/lukas/mira/nikos） | 全部用 `节点.会话` 形式 | 好记、和现有团队叫法一致 |
 | D6 | 全地址 `节点/别名`；裸别名仅在花名册唯一时接受 | 只用裸名 | 每个节点都有 `lead`，裸名必然歧义 |
 | D7 | 唤醒链路照搬 `dsh-schedule` 的成熟实现 | 自研 | `followup` + `sessions.flush` + `resolveAgent` waterfall 是 DSH 已验证的路径 |
@@ -70,12 +70,12 @@
 ## 4. 架构
 
 ```
-                ┌──────────── broker-host（云，只跑 broker）────────────┐
+                ┌──────────── 1kalos（云，只跑 broker）────────────┐
                 │  EMQX 5.x   8883 TLS   18083 Dashboard(仅内网)   │
                 └───────▲──────────────────────────▲───────────────┘
                         │ 出站 8883                  │
         ┌───────────────┴──────────┐    ┌───────────┴──────────────┐
-        │ node: node-a        │    │ node: node-c      │
+        │ node: node-a        │    │ node: lead-pc-web-alt      │
         │ DSH 13080 + 本插件        │    │ DSH 13081 + 本插件        │
         └──────────────────────────┘    └──────────────────────────┘
 
@@ -102,12 +102,12 @@ Client 半：plugins.bundle.config 槽位里的配置面板（第 13 节）
 
 ### 5.1 拓扑
 
-- `broker-host`：EMQX 5.x community，监听 8883(TLS)，Dashboard 18083 只对内网/VPN。
+- `1kalos`：EMQX 5.x community，监听 8883(TLS)，Dashboard 18083 只对内网/VPN。
 - 各 DSH 机器：装本插件，配置 `mqtts://mqtt.example.com:8883`。
 
 ### 5.2 监听器与证书
 
-`mqtt.example.com` 用 Let's Encrypt（HTTP-01，`broker-host` 需开放 80 做签/续；否则走 DNS-01）。
+`mqtt.example.com` 用 Let's Encrypt（HTTP-01，`1kalos` 需开放 80 做签/续；否则走 DNS-01）。
 
 ```hocon
 listeners.ssl.default {
@@ -168,7 +168,7 @@ listeners.ssl.default {
 
 ### 5.6 节点开通流程
 
-1. `broker-host`：建账号 → 记录密码（一次性展示）。
+1. `1kalos`：建账号 → 记录密码（一次性展示）。
 2. DSH 侧：装 bundle → 打开面板 → 填 broker URL / nodeId / 用户名 → 录入密码 → 打开总开关。
 3. 面板出现「已连接」，`dsh/v1/+/status` 里能看到本节点。
 
@@ -177,7 +177,7 @@ listeners.ssl.default {
 ## 6. 节点身份
 
 ```
-nodeId     = <hostname>-<profile>        例：node-a、node-c
+nodeId     = <hostname>-<profile>        例：node-a、lead-pc-web-alt
 格式约束    ^[a-z0-9][a-z0-9-]{1,30}$      # 单段、可作 topic 段、可作 EMQX username
 clientId   = dsh-<nodeId>                  # 固定：同 nodeId 起第二个进程会顶掉第一个
 EMQX 用户名 = nodeId（可覆盖）
@@ -202,7 +202,7 @@ EMQX 用户名 = nodeId（可覆盖）
 
 ```
 地址语法：
-  节点/别名          node-c/theo      首选，永远无歧义
+  节点/别名          lead-pc-web-alt/theo      首选，永远无歧义
   别名              theo                    仅当花名册里唯一
   session:<id>      直连某个会话
   group:<名>        group:kaloslab
@@ -223,7 +223,7 @@ EMQX 用户名 = nodeId（可覆盖）
 
 ```json
 {
-  "node": "node-c",
+  "node": "lead-pc-web-alt",
   "profile": "web-alt",
   "version": "1.0.0",
   "online": true,
@@ -274,7 +274,7 @@ LWT: 同一 topic，payload {"node":..., "online": false, "ts":...}
 ```
 [REMOTE AGENTS] as_of=16:20:11Z
 - node-a   在线  lead(lead) theo(engineer) peer(planner) ...
-- node-c 在线  lead(lead) theo(engineer)
+- lead-pc-web-alt 在线  lead(lead) theo(engineer)
 用法: 跨节点用 remote_send({to:"节点/别名"})；本进程子智能体用 send_message。完整名片: remote_agents()
 ```
 
@@ -335,7 +335,7 @@ dsh/v1/group/<group>              组播
   "ts": "2026-12-01T08:20:11Z",
   "type": "prompt",
   "from": { "node": "node-a", "alias": "lead", "session": "session-..." },
-  "to":   { "kind": "alias", "node": "node-c", "name": "theo" },
+  "to":   { "kind": "alias", "node": "lead-pc-web-alt", "name": "theo" },
   "mode": "queue",
   "expectReply": true,
   "replyTo": "dsh/v1/node-a/inbox/lead",
@@ -481,7 +481,7 @@ await ctx.agents.withoutInitiator(async () => {
 
 ```yaml
 ingress:
-  allowFrom: ["node-a", "node-c"]   # 空 = 拒绝所有
+  allowFrom: ["node-a", "lead-pc-web-alt"]   # 空 = 拒绝所有
 agents:
   - alias: theo
     allowFrom: ["node-a"]                   # 覆盖全局
@@ -592,7 +592,7 @@ export const Config = z.object({
 ```js
 ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
   name: 'plugins.bundle.config',
-  key: 'dsh-mqtt-bridge',
+  key: '@lead/dsh-mqtt-bridge',
 }, ConfigPanel))
 ```
 
@@ -696,10 +696,10 @@ ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
 
 ### 17.1 v0.1 手工验收步骤
 
-1. `broker-host`：EMQX 起 8883 TLS，建账号 `node-a`、`node-c`。
+1. `1kalos`：EMQX 起 8883 TLS，建账号 `node-a`、`lead-pc-web-alt`。
 2. 两实例装 bundle，填 broker + nodeId + 用户名，录入密码，开总开关。
-3. 面板显示「已连接」；`broker-host` Dashboard 看到两个 client。
-4. A 上 `lead` 发 `remote_send({to:"node-c/theo", text:"ping"})`。
+3. 面板显示「已连接」；`1kalos` Dashboard 看到两个 client。
+4. A 上 `lead` 发 `remote_send({to:"lead-pc-web-alt/theo", text:"ping"})`。
 5. B 上 theo 会话自动出现用户消息（framing 带来源），作答。
 6. A 收到 `accepted` 与 `done`（自动回信时含 answer 内容）。
 7. 停 B 进程 → A 再发 → 无回执；启 B → 消息补投且只有一次。
@@ -717,7 +717,7 @@ ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
 | 5 | 别名冲突 | 一 session 一别名，一别名一 session，违反即拒绝 | 待确认 |
 | 6 | EMQX 版本 | 5.x community，pin 具体小版本（如 5.8.x） | 待定 |
 | 7 | 证书 | `mqtt.example.com` + Let's Encrypt（HTTP-01 需 80 端口） | 已定 |
-| 8 | broker-host 是否跑 DSH | 否，只跑 broker | 已定 |
+| 8 | 1kalos 是否跑 DSH | 否，只跑 broker | 已定 |
 
 > 1–5 若无人反对，实现时按「当前假设」执行，并在 DETAIL 文档里标注。
 
@@ -728,7 +728,7 @@ ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
 ### 19.1 包结构
 
 ```
-./
+/devep/dsh-mqtt-bridge/
 ├─ package.json          # dsh.bundle.patch + dsh.client；不 declare Harness Client 依赖
 ├─ cordis.patch.yml      # insert 一行 host row
 ├─ index.js              # Host 半：export name / inject / Config / apply
@@ -811,7 +811,8 @@ ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
 14. **回复通道**：`remote_reply` 让接收端无需记 id 就能回「最近一条入站消息」；`remote_send({inReplyTo})` 让发送端精确配对等待器。命中等待器的入站消息不投递进会话（否则同一内容既做工具结果又触发回合）。motivated by 一次真实事故：对方用 remote_send 发报告，correlationId 不同，`remote_wait` 白等 300 秒。
 15. **阻塞等待可被打断**：`remote_wait` 挂着时若有新消息投给同一会话，等待立即返回 `{interrupted, by}`，该消息作为工具结果交付且不再单独投递；原 correlationId 的答案若稍后到达进缓存，再次 `remote_wait` 立刻命中。避免「一条等待把整段对话堵死」。
 16. **忙时投递默认 steer**：早期为了消除「输入框排队消息」的重复显示，所有忙时投递都扣住等空闲（hold）；实测副作用是对方在干长任务时**收不到消息**，且 answer 也排到下一回合导致 `remote_wait` 收不到回信。现在默认 `busyDelivery: 'steer'`（插进当前回合 next-step，下一步前可见），hold 降级为显式选项；answer 投递同样忙时 steer。
-17. **去重账本**：实现为 JSON 文件（`config.json.ledger`），未用 `ctx.storageDomain`（少一个依赖面）；语义不变：投递前先落盘。
+17. **花名册提示文本必须只随内容变化**：早期把 `asOf`（毫秒时间戳）和 `busy` 写进系统提示那一节，DSH 的 admission 用纯文本比较决定是否重发（`dsh-system-prompt/src/admission.ts:113`），于是**每一步**都判定「这一节变了」并插入一条 “The following replaces …”。实测本会话 609 条花名册注入里只有 18 种内容（约 34 倍冗余、约 10 万 token）。现在去掉时间戳与 busy：要看忙闲/心跳请调 `remote_agents()`，那里仍然带这些实时字段。
+18. **去重账本**：实现为 JSON 文件（`config.json.ledger`），未用 `ctx.storageDomain`（少一个依赖面）；语义不变：投递前先落盘。
 
 ### 20.3 已验证的端到端场景
 
@@ -827,7 +828,7 @@ ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
 
 ### 20.4 已完成（原计划外）
 
-- broker-host EMQX 5.8.9 + Let's Encrypt TLS：`mqtts://mqtt.example.com:8883`、两节点账号 + 文件 ACL、Dashboard 绑 127.0.0.1、续期钩子（见 docs/EMQX.md）
+- 1kalos EMQX 5.8.9 + Let's Encrypt TLS：`mqtts://mqtt.example.com:8883`、两节点账号 + 文件 ACL、Dashboard 绑 127.0.0.1、续期钩子（见 docs/EMQX.md）
 - 密码迁移到 `ctx.credentials`（grant 记录 + 自动迁移 + 面板保存/清除按钮）
 - 对端身份改 `peer`、心跳节奏修正（60s / 阈值 180s）
 - `spawn` 派生会话、`remote_reply`/`inReplyTo` 回复通道、`remote_wait` 可打断

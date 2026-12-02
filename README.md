@@ -11,16 +11,21 @@
 - **会话自适应**：别名可绑 `auto`，跟着当前活跃会话走；会话归档/消失时自动改跟。
 - **密码安全**：存 `ctx.credentials`，配置文件里没有明文。
 
-面板分三页：**连接**（状态、总开关、broker/TLS、密码）、**寻址**（别名表、会话绑定、唤醒策略、忙时投递）、**观测**（在线节点、最近消息、测试按钮）。
+| 面板 | 截图 |
+|---|---|
+| 连接与总开关 | ![connection](docs/shots/mqtt-panel-connection.png) |
+| 寻址表 | ![routing](docs/shots/mqtt-panel-tls.png) |
+| 在线节点与最近消息 | ![activity](docs/shots/mqtt-panel-activity.png) |
+| 唤醒策略与会话绑定 | ![wake](docs/shots/wake-policy.png) |
 
-## 参考部署
+## 当前部署
 
 | 项 | 值 |
 |---|---|
-| Broker | `mqtts://mqtt.example.com:8883`（EMQX 5.8.9 + Let's Encrypt，broker-host 云主机） |
+| Broker | `mqtts://mqtt.example.com:8883`（EMQX 5.8.9 + Let's Encrypt，1kalos 云主机） |
 | 节点 | `node-a`（别名 `lead`）、`node-b`（别名 `peer`） |
 | 密码 | 存 `ctx.credentials`（grant 记录 `mqtt-bridge/<nodeId>`） |
-| 文档 | [broker-host 配置步骤](docs/EMQX.md) · [完整用法](docs/DETAIL.md) |
+| 文档 | [1kalos 配置步骤](docs/EMQX.md) · [完整用法](docs/DETAIL.md) |
 
 ## 目录
 
