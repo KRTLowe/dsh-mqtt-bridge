@@ -160,3 +160,39 @@ remote_send({ to: "node-a/lead", text: "完整报告…", inReplyTo: "<收到的
 | `hold` | 扣在插件里，等 `agent/status → idle` 再投 | 不想打断对方的长任务，宁可晚点 |
 
 远程回答（answer）也走同一策略：目标忙时 steer 进当前回合，空闲才 `followup` 开新回合。
+
+## 回复与路由（三层 ID）
+
+每条消息带三层标识：**进程 ID**（`from.node`）、**会话 ID**（`from.session`，发送时固化）、**消息 ID**（`id`）。
+
+### 回复
+
+```js
+remote_reply({ text })                      // 回复本会话最近一条入站消息
+remote_reply({ text, messageId: "<id>" })   // 回复指定消息
+```
+
+服务端按持久化的 `messageId → 发件进程/发件会话` 映射投递，**重启后依然有效**。
+查不到记录（超过 7 天或从未收到）会返回：
+
+```
+no-inbound-message: ... 可以自行开启新会话（remote_spawn_session），或向用户报告并请求决策。
+```
+
+### 新消息 / 新任务
+
+```js
+remote_send({ text, node: "node-b", toSession: "session-xxx" })   // 指定会话（新消息）
+remote_send({ text, to: "node-b/session:session-xxx" })          // 同上，字符串写法
+remote_spawn_session({ to: "node-b", task: "..." })               // 指定进程，新建会话
+```
+
+### 三种「收件人找不到」
+
+| 情况 | 回执 reason | 处理 |
+|---|---|---|
+| 消息记录不存在/过期 | `unknown-message-id` | 自行 spawn 新会话，或报告用户 |
+| 原会话已归档 | `origin-session-archived` | 同上 |
+| 原会话已不存在 | `origin-session-missing` | 同上（会先尝试从磁盘恢复） |
+
+投递成功的回执带 `deliveredTo: { node, sessionId }`，可以确认实际落在哪个会话。

@@ -15,6 +15,7 @@ const { resolveTargets, classifyTopic } = await import('../lib/router.js')
 const { Ledger, RingLog, RateLimiter } = await import('../lib/store.js')
 const { Bridge } = await import('../lib/bridge.js')
 const { MqttConnection } = await import('../lib/mqtt.js')
+const { RoutingStore } = await import('../lib/routing.js')
 
 const results = []
 function check(name, fn) {
@@ -64,7 +65,8 @@ check('信封：生成/校验/拒绝', () => {
     body: { text: 'hi' },
   })
   assert.equal(validateEnvelope(env).ok, true)
-  assert.equal(validateEnvelope({ ...env, v: 2 }).ok, false)
+  assert.equal(validateEnvelope({ ...env, v: 3 }).ok, false)
+  assert.equal(validateEnvelope({ ...env, v: 1 }).ok, true, '旧版 v1 仍应接受')
   assert.equal(validateEnvelope({ ...env, type: 'nope' }).ok, false)
   assert.equal(validateEnvelope({ ...env, body: {} }).ok, false)
   assert.equal(validateEnvelope({ ...env, from: {} }).ok, false)
@@ -261,6 +263,91 @@ check('MqttConnection：SUBACK 确认后不再重复补订阅', async () => {
   await conn.ensureSubscriptions()
   assert.equal(writes.length, 1, '已确认的订阅不应重发')
   conn.stop()
+})
+
+check('RoutingStore：出站/入站映射持久化并可重启恢复', () => {
+  const dir = join(mkdtempSync(join(tmpdir(), 'routing-')), 'routing')
+  const store = new RoutingStore({ dir })
+  store.load()
+  store.recordOutbound({ messageId: 'n1/m1', correlationId: 'c1', intent: 'send', fromSession: 's1', toNode: 'n2' })
+  store.recordInbound({ messageId: 'n2/m2', correlationId: 'c2', fromNode: 'n2', fromSession: 's2', targetSession: 's1', state: 'delivered' })
+  assert.equal(store.findOutbound('n1/m1').fromSession, 's1')
+  assert.equal(store.lastInboundFor('s1').messageId, 'n2/m2')
+  // 重新加载
+  const again = new RoutingStore({ dir })
+  again.load()
+  assert.equal(again.findOutbound('n1/m1').toNode, 'n2', '重启后出站映射应还在')
+  assert.equal(again.lastInboundFor('s1').fromSession, 's2', '重启后入站映射应还在')
+  // 不同会话互不串
+  assert.equal(again.lastInboundFor('s9'), undefined)
+})
+
+check('RoutingStore：过期记录查不到', () => {
+  const dir = join(mkdtempSync(join(tmpdir(), 'routing-')), 'routing')
+  const store = new RoutingStore({ dir, ttlMs: 1 })
+  store.load()
+  store.recordOutbound({ messageId: 'n1/old', correlationId: 'c', intent: 'send', fromSession: 's1', toNode: 'n2', expiresAt: Date.now() - 1000 })
+  assert.equal(store.findOutbound('n1/old'), undefined)
+})
+
+check('Bridge：inReplyTo 生成 message 目标并写入出站表', async () => {
+  const dir = join(mkdtempSync(join(tmpdir(), 'routing-')), 'routing')
+  const bridge = new Bridge({}, { version: 'test', profile: 'web' })
+  bridge.nodeId = 'n1'
+  bridge.topicPrefix = 'dsh/v1'
+  bridge.config = { ...bridge.config, enabled: true }
+  bridge.conn = { state: 'connected' }
+  bridge.routing = new RoutingStore({ dir })
+  bridge.routing.load()
+  let published = null
+  bridge.publishEnvelope = async (topic, env) => { published = { topic, env } }
+  const result = await bridge.send({ text: 'ok', inReplyTo: 'n2/m1', node: 'n2', sessionId: 'session-s1' })
+  assert.equal(published.topic, 'dsh/v1/n2/inbox/__reply')
+  assert.deepEqual(published.env.to, { kind: 'message', node: 'n2', messageId: 'n2/m1' })
+  assert.equal(published.env.intent, 'reply')
+  assert.equal(published.env.from.session, 'session-s1')
+  assert.equal(bridge.routing.findOutbound(result.messageId).fromSession, 'session-s1', '出站表应记录发件会话')
+})
+
+check('Bridge：指定 toSession 时生成 session 目标（新消息语义）', async () => {
+  const dir = join(mkdtempSync(join(tmpdir(), 'routing-')), 'routing')
+  const bridge = new Bridge({}, { version: 'test', profile: 'web' })
+  bridge.nodeId = 'n1'
+  bridge.topicPrefix = 'dsh/v1'
+  bridge.config = { ...bridge.config, enabled: true }
+  bridge.conn = { state: 'connected' }
+  bridge.routing = new RoutingStore({ dir })
+  bridge.routing.load()
+  let published = null
+  bridge.publishEnvelope = async (topic, env) => { published = { topic, env } }
+  await bridge.send({ text: 'hi', node: 'n2', toSession: 'session-abc', sessionId: 'session-s1' })
+  assert.deepEqual(published.env.to, { kind: 'session', node: 'n2', sessionId: 'session-abc' })
+  assert.equal(published.env.intent, 'send')
+  assert.equal(published.topic, 'dsh/v1/n2/inbox/session:session-abc')
+})
+
+check('Bridge：replyLastInbound 读持久表并可指定 messageId', async () => {
+  const dir = join(mkdtempSync(join(tmpdir(), 'routing-')), 'routing')
+  const bridge = new Bridge({}, { version: 'test', profile: 'web' })
+  bridge.nodeId = 'n1'
+  bridge.config = { ...bridge.config, enabled: true }
+  bridge.conn = { state: 'connected' }
+  bridge.routing = new RoutingStore({ dir })
+  bridge.routing.load()
+  bridge.routing.recordInbound({ messageId: 'n2/m1', correlationId: 'c1', fromNode: 'n2', fromSession: 's2', targetSession: 's1', state: 'delivered' })
+  let captured = null
+  bridge.send = async (args) => { captured = args; return { messageId: 'sent-1' } }
+  const result = await bridge.replyLastInbound('s1', 'hi')
+  assert.equal(captured.inReplyTo, 'n2/m1')
+  assert.equal(captured.node, 'n2')
+  assert.equal(captured.correlationId, 'c1')
+  assert.equal(result.inReplyTo, 'n2/m1')
+  // 指定 messageId
+  captured = null
+  await bridge.replyLastInbound('s1', 'again', 'n2/m1')
+  assert.equal(captured.inReplyTo, 'n2/m1')
+  // 没有记录时给出可操作提示
+  await assert.rejects(() => bridge.replyLastInbound('s9', 'x'), /no-inbound-message.*remote_spawn_session/s)
 })
 
 const failed = results.filter((item) => !item.ok)

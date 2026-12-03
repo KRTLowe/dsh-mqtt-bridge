@@ -844,3 +844,50 @@ ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
 - **允许表 → broker ACL 双写**：目前 ACL 只保证「认证通过才能读写自己命名空间」，精细的「谁能发给谁」靠插件侧 `allowFrom`；双写需要给插件开一条到 broker 的运维通道，收益有限，暂不做。
 - 信封签名（Ed25519）：跨机信任目前靠 TLS + 账号，未做消息级签名。
 - 出站镜像（`mirror`）面板开关的实机验证：字段已实现，未在真实场景验证。
+
+## 21. 消息路由：三层 ID 与持久化映射（2026-12-03）
+
+早期路由依赖两样易变的东西：**别名**（指向「当前会话」，会漂移）和**内存表**（`correlationId → sessionId`、`lastInbound`，重启即失）。结果是一串真实事故：回复找不到会话、`remote_reply` 报 no inbound、按别名发串到别的会话。
+
+改成三层 ID：
+
+| 层 | 字段 | 说明 |
+|---|---|---|
+| 进程 ID | `from.node` | 哪个 DSH 实例发的 |
+| 会话 ID | `from.session` | 哪个会话发的，**发送瞬间固化**，之后别名怎么变都不影响 |
+| 消息 ID | `id` | 本次消息，全局唯一（跨节点查表用） |
+
+### 21.1 三种投递意图
+
+| 意图 | `to` | 语义 |
+|---|---|---|
+| `reply` | `{kind:"message", messageId}` | 回复某条消息：接收端查**自己的出站表** → 找到原始发件会话 → 投回去 |
+| `send` | `{kind:"session", node, sessionId}` | 新消息，指定会话，不参与回复语义 |
+| `spawn` | `{kind:"node", node}` | 新任务，接收端新建会话 |
+| （兼容） | `{kind:"alias", node, name}` | 按别名找「当前会话」，回执里注明实际落到哪个 session |
+
+### 21.2 持久化映射
+
+`$DSH_HOME/mqtt-bridge/routing/` 两个 JSONL：
+
+- `outbound.jsonl`：`messageId → {correlationId, intent, fromSession, toNode, toSession|toAlias, createdAt, expiresAt}`
+- `inbound.jsonl`：`messageId → {correlationId, fromNode, fromSession, targetSession, receivedAt, state}`
+
+默认保留 7 天 / 每节点 5000 条，启动与每 200 次写入时压缩。
+
+### 21.3 投递算法（回复）
+
+1. `messageId` 查本节点出站表；查不到 → `rejected: unknown-message-id` + 可操作提示（自行 spawn 或报告用户）。
+2. 检查原始发件会话：`live` → 投；`archived` → reject `origin-session-archived`；`missing` → 先 resume，失败 → reject `origin-session-missing`（同样带提示）。
+3. 若该 correlationId 有 `remote_wait` 等待器 → 作为工具结果交付，不重复插会话。
+4. 回执带 `deliveredTo: {node, sessionId}`。
+
+### 21.4 兼容与滚动升级
+
+信封仍发 `v:1`（新增字段是增量，旧节点不会因版本号拒绝）；两端升级后可以再抬版本。旧 `type:"answer"` 路径保留。
+
+### 21.5 已知边界
+
+- 消息记录过期（7 天）后再回复会被拒绝，需要重新发起。
+- 目标节点离线时消息仍走 QoS1；broker 不为无订阅客户端排队，恢复后不会补投历史消息。
+- 别名路由仍保留，但只用于「确实想找该别名的当前会话」，不建议用于回复。
