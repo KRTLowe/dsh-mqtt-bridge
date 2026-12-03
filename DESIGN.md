@@ -816,7 +816,8 @@ ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
 19. **重连时不要重复 SUBSCRIBE**：CONNACK 已按保存的订阅表自动重订阅，`Bridge` 的 `connected` 回调又订阅一次，导致 broker 重复推送 retained 状态（实测同一节点一次启动刷 5 条花名册日志）。现在订阅表非空时跳过第二次订阅。
 20. **显式回复后不再自动回信**：`remote_reply` 发过 answer 后，要从该会话的待答队列里摘掉对应 correlationId，否则回合结束的自动回信会再发一遍，对端收到两条完全相同的 answer（实测复现）。新增 `dropPendingTurn()`，只摘命中的那条，队列里其他待答消息不受影响。
 21. **重启后不再凭空新建会话**：`auto` 别名依赖 `sessions.list()` 挑会话，而某些实例（peer 的 alpha.3）在重启后该方法**始终返回空**，于是每条消息都新建一个会话。现在投递层在解析不到会话时先回退到配置里记住的 `lastSessionId`，用 `activateSession()` 直接恢复它；只有恢复失败才新建。配套修了 `toTarget()` 没把 `lastSessionId` 带进目标对象的问题。
-22. **去重账本**：实现为 JSON 文件（`config.json.ledger`），未用 `ctx.storageDomain`（少一个依赖面）；语义不变：投递前先落盘。
+22. **订阅要有 SUBACK 超时与自愈**：broker 重启（本次是 apt-daily-upgrade 自动重启 EMQX）后重连，客户端可能出现「TCP 连着但 broker 上订阅数为 0」——因为 SUBSCRIBE 发出去没等到 SUBACK，而等待的 promise 没有超时，`.catch` 永远不触发，于是永久静默丢消息。现在 SUBSCRIBE 带 10 秒超时；记录每个过滤器是否被 SUBACK 确认；keepalive 每拍检查「注册的订阅数 > 已确认数」就补发（60 秒退避、在途去重）。
+23. **去重账本**：实现为 JSON 文件（`config.json.ledger`），未用 `ctx.storageDomain`（少一个依赖面）；语义不变：投递前先落盘。
 
 ### 20.3 已验证的端到端场景
 

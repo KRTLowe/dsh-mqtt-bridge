@@ -245,6 +245,24 @@ check('Router：auto 别名的 lastSessionId 会带到投递目标', () => {
   assert.equal(result.targets[0].lastSessionId, 'session-x')
 })
 
+check('MqttConnection：SUBACK 确认后不再重复补订阅', async () => {
+  const conn = new MqttConnection({ url: 'mqtts://example.invalid:8883', clientId: 't3', keepaliveSec: 30 })
+  conn.on('error', () => {})
+  conn.stopped = false
+  conn.state = 'connected'
+  const writes = []
+  conn.socket = { write: (buf) => { writes.push(buf); return true }, destroy: () => {}, on: () => {}, removeAllListeners: () => {} }
+  const pending = conn.subscribe({ 'a/#': 1, 'b/#': 1 })
+  assert.equal(writes.length, 1, '应发出一次 SUBSCRIBE')
+  const [id] = [...conn.pending.keys()]
+  conn.dispatch(0x90, Buffer.from([id >> 8, id & 0xff, 0x00, 0x00]))
+  await pending
+  assert.equal(conn.confirmedSubs.size, 2, 'SUBACK 后两个过滤器都应确认')
+  await conn.ensureSubscriptions()
+  assert.equal(writes.length, 1, '已确认的订阅不应重发')
+  conn.stop()
+})
+
 const failed = results.filter((item) => !item.ok)
 console.log(`\n=== ${results.length - failed.length}/${results.length} passed`)
 process.exit(failed.length === 0 ? 0 : 1)
