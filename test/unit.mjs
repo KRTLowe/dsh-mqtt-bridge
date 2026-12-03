@@ -350,6 +350,17 @@ check('Bridge：replyLastInbound 读持久表并可指定 messageId', async () =
   await assert.rejects(() => bridge.replyLastInbound('s9', 'x'), /no-inbound-message.*remote_spawn_session/s)
 })
 
+check('MqttConnection：重连后不继承过期的 pongDeadline（防 15 秒抖动循环）', () => {
+  const conn = new MqttConnection({ url: 'mqtts://example.invalid:8883', clientId: 't4', keepaliveSec: 30 })
+  conn.on('error', () => {})
+  conn.stopped = false
+  conn.state = 'connected'
+  conn.pongDeadline = Date.now() - 60000
+  conn.startKeepalive()
+  assert.equal(conn.pongDeadline, 0, 'startKeepalive 必须重置 pongDeadline')
+  conn.stop()
+})
+
 const failed = results.filter((item) => !item.ok)
 console.log(`\n=== ${results.length - failed.length}/${results.length} passed`)
 process.exit(failed.length === 0 ? 0 : 1)
