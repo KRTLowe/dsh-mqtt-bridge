@@ -16,6 +16,7 @@ const { Ledger, RingLog, RateLimiter } = await import('../lib/store.js')
 const { Bridge } = await import('../lib/bridge.js')
 const { MqttConnection } = await import('../lib/mqtt.js')
 const { RoutingStore } = await import('../lib/routing.js')
+const { registerTools } = await import('../lib/tools.js')
 
 const results = []
 function check(name, fn) {
@@ -405,6 +406,57 @@ check('Bridge：关键方法都存在（防止重构时误删）', () => {
   ]) {
     assert.equal(typeof proto[name], 'function', `Bridge.prototype.${name} 缺失`)
   }
+})
+
+check('Bridge：回复早于 remote_wait 也能立刻取到（缓存）', async () => {
+  const dir = join(mkdtempSync(join(tmpdir(), 'routing-')), 'routing')
+  const bridge = new Bridge({}, { version: 'test', profile: 'web' })
+  bridge.nodeId = 'n1'
+  bridge.routing = new RoutingStore({ dir })
+  bridge.routing.load()
+  bridge.routing.recordOutbound({ messageId: 'n2/m1', correlationId: 'c1', intent: 'send', fromSession: 's1', toNode: 'n2' })
+  bridge.answers = new Map()
+  bridge.waiters = new Map()
+  bridge.sendReceipt = async () => {}
+  bridge.audit = () => {}
+  bridge.log = () => {}
+  bridge.resolveDeliverableSession = async () => ({ ok: true, sessionId: 's1', state: 'live' })
+  let delivered = 0
+  bridge.deliverReplyToSession = async () => { delivered += 1 }
+  const env = {
+    id: 'n2/reply1',
+    correlationId: 'c1',
+    from: { node: 'n2', session: 's2', alias: 'peer' },
+    body: { text: 'OK' },
+  }
+  await bridge.deliverReplyByMessageId(env, 'n2/m1')
+  assert.equal(delivered, 1, '没有等待者时应投进会话')
+  const cached = await bridge.waitForReply('c1', 200)
+  assert.equal(cached.text, 'OK', '之后 remote_wait 应立刻拿到缓存')
+})
+
+check('工具：remote_send 会等回执并返回「已送达」文案', async () => {
+  const defs = []
+  const ctx = { tools: { register: (definition) => { defs.push(definition); return () => {} } } }
+  const bridge = {
+    ctx,
+    config: {},
+    noteToolSession() {},
+    sendFromTool: async () => ({ messageId: 'm1', to: 'node-b/peer' }),
+    waitForAck: async () => ({ status: 'accepted', body: {} }),
+  }
+  registerTools(bridge)
+  const send = defs.find((d) => d.name === 'remote_send')
+  assert.ok(send, 'remote_send 应已注册')
+  const out = await send.execute({ to: 'node-b/peer', text: 'hi' }, { agent: { id: 's1' } })
+  assert.match(out.text, /✅ 消息已送达/)
+  // 超时分支
+  bridge.waitForAck = async () => { throw new Error('ack-timeout') }
+  const timedOut = await send.execute({ to: 'node-b/peer', text: 'hi' }, { agent: { id: 's1' } })
+  assert.match(timedOut.text, /送达状态未确认/)
+  // ack:none 立即返回
+  const noWait = await send.execute({ to: 'node-b/peer', text: 'hi', ack: 'none' }, { agent: { id: 's1' } })
+  assert.match(noWait.text, /未等待回执/)
 })
 
 const failed = results.filter((item) => !item.ok)

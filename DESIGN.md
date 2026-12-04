@@ -75,7 +75,7 @@
                 └───────▲──────────────────────────▲───────────────┘
                         │ 出站 8883                  │
         ┌───────────────┴──────────┐    ┌───────────┴──────────────┐
-        │ node: node-a        │    │ node: lead-pc-web-alt      │
+        │ node: node-a        │    │ node: lead-pc-akaya      │
         │ DSH 13080 + 本插件        │    │ DSH 13081 + 本插件        │
         └──────────────────────────┘    └──────────────────────────┘
 
@@ -177,7 +177,7 @@ listeners.ssl.default {
 ## 6. 节点身份
 
 ```
-nodeId     = <hostname>-<profile>        例：node-a、lead-pc-web-alt
+nodeId     = <hostname>-<profile>        例：node-a、lead-pc-akaya
 格式约束    ^[a-z0-9][a-z0-9-]{1,30}$      # 单段、可作 topic 段、可作 EMQX username
 clientId   = dsh-<nodeId>                  # 固定：同 nodeId 起第二个进程会顶掉第一个
 EMQX 用户名 = nodeId（可覆盖）
@@ -202,7 +202,7 @@ EMQX 用户名 = nodeId（可覆盖）
 
 ```
 地址语法：
-  节点/别名          lead-pc-web-alt/theo      首选，永远无歧义
+  节点/别名          lead-pc-akaya/theo      首选，永远无歧义
   别名              theo                    仅当花名册里唯一
   session:<id>      直连某个会话
   group:<名>        group:kaloslab
@@ -223,8 +223,8 @@ EMQX 用户名 = nodeId（可覆盖）
 
 ```json
 {
-  "node": "lead-pc-web-alt",
-  "profile": "web-alt",
+  "node": "lead-pc-akaya",
+  "profile": "akaya",
   "version": "1.0.0",
   "online": true,
   "ts": "2026-12-01T08:20:11Z",
@@ -274,7 +274,7 @@ LWT: 同一 topic，payload {"node":..., "online": false, "ts":...}
 ```
 [REMOTE AGENTS] as_of=16:20:11Z
 - node-a   在线  lead(lead) theo(engineer) peer(planner) ...
-- lead-pc-web-alt 在线  lead(lead) theo(engineer)
+- lead-pc-akaya 在线  lead(lead) theo(engineer)
 用法: 跨节点用 remote_send({to:"节点/别名"})；本进程子智能体用 send_message。完整名片: remote_agents()
 ```
 
@@ -335,7 +335,7 @@ dsh/v1/group/<group>              组播
   "ts": "2026-12-01T08:20:11Z",
   "type": "prompt",
   "from": { "node": "node-a", "alias": "lead", "session": "session-..." },
-  "to":   { "kind": "alias", "node": "lead-pc-web-alt", "name": "theo" },
+  "to":   { "kind": "alias", "node": "lead-pc-akaya", "name": "theo" },
   "mode": "queue",
   "expectReply": true,
   "replyTo": "dsh/v1/node-a/inbox/lead",
@@ -481,7 +481,7 @@ await ctx.agents.withoutInitiator(async () => {
 
 ```yaml
 ingress:
-  allowFrom: ["node-a", "lead-pc-web-alt"]   # 空 = 拒绝所有
+  allowFrom: ["node-a", "lead-pc-akaya"]   # 空 = 拒绝所有
 agents:
   - alias: theo
     allowFrom: ["node-a"]                   # 覆盖全局
@@ -696,10 +696,10 @@ ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
 
 ### 17.1 v0.1 手工验收步骤
 
-1. `broker-host`：EMQX 起 8883 TLS，建账号 `node-a`、`lead-pc-web-alt`。
+1. `broker-host`：EMQX 起 8883 TLS，建账号 `node-a`、`lead-pc-akaya`。
 2. 两实例装 bundle，填 broker + nodeId + 用户名，录入密码，开总开关。
 3. 面板显示「已连接」；`broker-host` Dashboard 看到两个 client。
-4. A 上 `lead` 发 `remote_send({to:"lead-pc-web-alt/theo", text:"ping"})`。
+4. A 上 `lead` 发 `remote_send({to:"lead-pc-akaya/theo", text:"ping"})`。
 5. B 上 theo 会话自动出现用户消息（framing 带来源），作答。
 6. A 收到 `accepted` 与 `done`（自动回信时含 answer 内容）。
 7. 停 B 进程 → A 再发 → 无回执；启 B → 消息补投且只有一次。
@@ -901,6 +901,14 @@ ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
 - 回执按 `messageId + status` 去重（QoS 重投只算一次）。
 - `queued` 之后真正注入时补发 `accepted`，并在发送方会话注入一条 `form:'notice'` 的「已送达」提示；超时后才到的 `accepted` 同样补提示。
 - `remote_status({messageId})` 可随时查当前状态（持久化在出站表里）。
+
+### 21.5.1 回复早于等待（2026-12-04）
+
+`remote_reply` 可能在 `remote_wait` 发起前几秒就到达（对方处理很快时）。此时没有等待者，回复被 steer 进会话，而 agent 下一步正好调用 `remote_wait`，于是等满超时——随后用户中断，消息才在下一轮冒出来。
+
+修复：
+- `deliverReplyByMessageId` **总是先把回复写入 answers 缓存**，之后发起的 `remote_wait` 立即命中；
+- `deliverReplyToSession` 投递前先调用 `interruptWaiterForSession`，已有等待者时直接作为工具结果交付。
 
 ### 21.6 已知边界
 
