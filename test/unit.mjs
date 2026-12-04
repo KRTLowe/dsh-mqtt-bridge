@@ -396,6 +396,17 @@ check('Bridge：queued 回执也能解除等待', async () => {
   assert.equal(bridge.routing.findOutbound('n2/m2').state, 'queued')
 })
 
+check('Bridge：关键方法都存在（防止重构时误删）', () => {
+  const proto = Bridge.prototype
+  for (const name of [
+    'resolveAnswer', 'deliverAnswerToSession', 'deliverReplyByMessageId', 'deliverReplyToSession',
+    'resolveDeliverableSession', 'handleReceipt', 'waitForAck', 'replyLastInbound', 'send',
+    'sendReceipt', 'trackPendingTurn', 'dropPendingTurn', 'rememberInbound',
+  ]) {
+    assert.equal(typeof proto[name], 'function', `Bridge.prototype.${name} 缺失`)
+  }
+})
+
 const failed = results.filter((item) => !item.ok)
 console.log(`\n=== ${results.length - failed.length}/${results.length} passed`)
 process.exit(failed.length === 0 ? 0 : 1)
