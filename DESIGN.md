@@ -592,7 +592,7 @@ export const Config = z.object({
 ```js
 ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
   name: 'plugins.bundle.config',
-  key: '@lead/dsh-mqtt-bridge',
+  key: 'dsh-mqtt-bridge',
 }, ConfigPanel))
 ```
 
