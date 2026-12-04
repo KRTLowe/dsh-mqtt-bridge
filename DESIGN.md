@@ -44,7 +44,7 @@
 | D2 | 传输层用 MQTT 5 over TLS(8883) | mTLS | 先用「TLS + 每节点账号密码」跑通，mTLS 留 v1.1 |
 | D3 | 插件形态：进程内 Host bundle（方案 A） | 旁挂 sidecar | 只有进程内 `agent.followup()` 才能真唤起；也才能注册工具、标注消息来源 |
 | D4 | broker-host 只跑 broker，不装 DSH | 也当节点 | 少一个故障面，broker 与业务解耦 |
-| D5 | 别名：`lead` 代表 lead 会话，其余沿用智能体名（theo/peer/iris/lukas/mira/nikos） | 全部用 `节点.会话` 形式 | 好记、和现有团队叫法一致 |
+| D5 | 别名：`lead` 代表 lead 会话，其余沿用智能体名（theo/peer/iris/lukas/peer2/nikos） | 全部用 `节点.会话` 形式 | 好记、和现有团队叫法一致 |
 | D6 | 全地址 `节点/别名`；裸别名仅在花名册唯一时接受 | 只用裸名 | 每个节点都有 `lead`，裸名必然歧义 |
 | D7 | 唤醒链路照搬 `dsh-schedule` 的成熟实现 | 自研 | `followup` + `sessions.flush` + `resolveAgent` waterfall 是 DSH 已验证的路径 |
 | D8 | 配置界面挂在 Plugin Manager 的 `plugins.bundle.config` 槽位 | 自造设置页 / iframe | 官方给插件配置留的正规位置，且直接拿到 Host 托管的配置表单对象 |
@@ -196,7 +196,7 @@ EMQX 用户名 = nodeId（可覆盖）
 | 别名表 = `(alias, sessionId)` 双向映射 | 出站时按 sessionId 反查别名填 `from_alias` |
 | 一个 session 只能绑一个 alias，一个 alias 只能绑一个 session | 违反则拒绝保存，避免路由歧义 |
 | `lead` 固定指 lead 会话 | 每个节点各一份，靠 `节点/别名` 区分 |
-| 其余沿用智能体名 | `theo`/`peer`/`iris`/`lukas`/`mira`/`nikos` |
+| 其余沿用智能体名 | `theo`/`peer`/`iris`/`lukas`/`peer2`/`nikos` |
 | 未登记会话 | 用 `session:<sessionId>` 寻址 |
 | 别名可带名片字段 | `role` / `tags` / `mode`，用于发现（第 8 节） |
 
@@ -886,7 +886,23 @@ ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
 
 信封仍发 `v:1`（新增字段是增量，旧节点不会因版本号拒绝）；两端升级后可以再抬版本。旧 `type:"answer"` 路径保留。
 
-### 21.5 已知边界
+### 21.5 送达回执（v0.4.0）
+
+发送方不再「发完就当送达」。回执分三档，全部由插件在协议层产生，**不经过对方模型**：
+
+| 状态 | 触发 | 发送方看到 |
+|---|---|---|
+| `queued` | 消息还在 bridge 手里（hold 暂存 / `wake:never` 的 context 队列），尚未写进对方会话 | 📥 已接收，等待注入上下文 |
+| `accepted` | 对方 `sessions.flush()` 成功（正常投递，或 context 真正注入后补发） | ✅ 已送达 |
+| `rejected` | 路由失败 / 会话缺失 / 消息过期 | ❌ 未送达 + reason + 建议 |
+
+- `remote_send` / `remote_reply` 默认最多等 `ackTimeoutMs`（默认 5000ms）拿第一档回执；`ack:'none'` 可不等。
+- 超时返回「⚠️ 送达状态未确认：未收到 accepted 回执，不要当成已读，也不要自动重发」。
+- 回执按 `messageId + status` 去重（QoS 重投只算一次）。
+- `queued` 之后真正注入时补发 `accepted`，并在发送方会话注入一条 `form:'notice'` 的「已送达」提示；超时后才到的 `accepted` 同样补提示。
+- `remote_status({messageId})` 可随时查当前状态（持久化在出站表里）。
+
+### 21.6 已知边界
 
 - 消息记录过期（7 天）后再回复会被拒绝，需要重新发起。
 - 目标节点离线时消息仍走 QoS1；broker 不为无订阅客户端排队，恢复后不会补投历史消息。

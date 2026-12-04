@@ -1,6 +1,6 @@
 {
   "name": "dsh-mqtt-bridge",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "description": "跨进程/跨机器的 DSH 消息投递：MQTT 传输、会话唤起、花名册与配置面板。",

@@ -60,6 +60,7 @@ DESIGN.md           # 设计文档（决策、偏差、边界）
 | 归档安全 | 目标是归档会话时不投（DSH 会把回合判成 blocked 并吞掉消息），改跟可用会话 |
 | 回信路由 | 按 `correlationId` 回到发起会话；`remote_wait` 已取走的答案不再插回会话 |
 | 回复语义 | 三层 ID（进程/会话/消息）+ 持久化映射：`remote_reply` 按消息 ID 回到原发件会话，重启不丢；`remote_send({inReplyTo})` 同理 |
+| 送达回执 | 发送后等对方 `accepted`（已写入会话）/`queued`（待注入）/`rejected`；超时明确报「未确认」；`remote_status` 可查；回执按 messageId 去重 |
 | 等待可打断 | `remote_wait` 期间到达的新消息会打断等待并作为工具结果返回，不再单独投递；原答案进缓存，可再等 |
 | 并发 | 同一会话的待答消息存队列；不同会话各回各的，不串台 |
 | 派生会话 | `remote_spawn_session` 发 `spawn` 消息，对方网关直接建会话+绑别名+投任务，旧会话不参与 |

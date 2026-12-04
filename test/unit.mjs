@@ -361,6 +361,41 @@ check('MqttConnection：重连后不继承过期的 pongDeadline（防 15 秒抖
   conn.stop()
 })
 
+check('Bridge：回执按 messageId 去重并唤醒 waitForAck', async () => {
+  const dir = join(mkdtempSync(join(tmpdir(), 'routing-')), 'routing')
+  const bridge = new Bridge({}, { version: 'test', profile: 'web' })
+  bridge.routing = new RoutingStore({ dir })
+  bridge.routing.load()
+  bridge.routing.recordOutbound({ messageId: 'n2/m1', correlationId: 'c1', intent: 'send', fromSession: 's1', toNode: 'n2' })
+  const pending = bridge.waitForAck('n2/m1', 1000)
+  const receipt = (status, extra = {}) => ({
+    correlationId: 'n2/m1',
+    body: { text: JSON.stringify({ status, msgId: 'n2/m1', ...extra }) },
+    from: { node: 'n2' },
+  })
+  bridge.handleReceipt(receipt('accepted', { deliveredTo: { node: 'n2', sessionId: 's2' } }))
+  const ack = await pending
+  assert.equal(ack.status, 'accepted')
+  assert.equal(bridge.routing.findOutbound('n2/m1').state, 'accepted')
+  // 重复回执：同一 status 只处理一次
+  const seenBefore = bridge.receiptSeen.get('n2/m1').size
+  bridge.handleReceipt(receipt('accepted'))
+  assert.equal(bridge.receiptSeen.get('n2/m1').size, seenBefore, '重复回执不应新增状态')
+})
+
+check('Bridge：queued 回执也能解除等待', async () => {
+  const dir = join(mkdtempSync(join(tmpdir(), 'routing-')), 'routing')
+  const bridge = new Bridge({}, { version: 'test', profile: 'web' })
+  bridge.routing = new RoutingStore({ dir })
+  bridge.routing.load()
+  bridge.routing.recordOutbound({ messageId: 'n2/m2', correlationId: 'c2', intent: 'send', fromSession: 's1', toNode: 'n2' })
+  const pending = bridge.waitForAck('n2/m2', 1000)
+  bridge.handleReceipt({ correlationId: 'n2/m2', body: { text: JSON.stringify({ status: 'queued', msgId: 'n2/m2' }) }, from: { node: 'n2' } })
+  const ack = await pending
+  assert.equal(ack.status, 'queued')
+  assert.equal(bridge.routing.findOutbound('n2/m2').state, 'queued')
+})
+
 const failed = results.filter((item) => !item.ok)
 console.log(`\n=== ${results.length - failed.length}/${results.length} passed`)
 process.exit(failed.length === 0 ? 0 : 1)

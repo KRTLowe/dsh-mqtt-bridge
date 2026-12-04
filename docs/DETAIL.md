@@ -196,3 +196,18 @@ remote_spawn_session({ to: "node-b", task: "..." })               // 指定进�
 | 原会话已不存在 | `origin-session-missing` | 同上（会先尝试从磁盘恢复） |
 
 投递成功的回执带 `deliveredTo: { node, sessionId }`，可以确认实际落在哪个会话。
+
+## 送达回执
+
+`remote_send` / `remote_reply` 默认会等对方回执（最多 `ackTimeoutMs`，默认 5000ms）：
+
+| 返回 | 含义 |
+|---|---|
+| ✅ 消息已送达 | 对方已写入会话并持久化（`accepted`） |
+| 📥 消息已接收，等待注入上下文 | 还在对方 bridge 手里（`queued`）；注入后会补发「已送达」 |
+| ❌ 消息未送达 | 明确失败，附原因与建议 |
+| ⚠️ 送达状态未确认 | 5 秒内没收到回执；**不要当成已读，也不要自动重发** |
+
+- 写 `ack: "none"` 可立即返回，不等回执。
+- `remote_status({ messageId })` 随时查某条消息的当前状态。
+- 重复回执按 `messageId` 去重，只显示一次。
