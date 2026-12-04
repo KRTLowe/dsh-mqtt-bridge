@@ -351,7 +351,9 @@ window.__ModuleLoader__.load({
         setNote(null)
         try {
           const payload = { ...draft }
+          // 这两个是面板从 /config 读回来的展示字段，不属于配置项，保存时必须剔除。
           delete payload.password
+          delete payload.hasPassword
           if (Array.isArray(payload.agents)) payload.agents = payload.agents.filter((agent) => String(agent.alias || '').trim() !== '')
           if (Array.isArray(payload.groups)) payload.groups = payload.groups.filter((group) => String(group.name || '').trim() !== '')
           const json = await api('/plugin/mqtt-bridge/config', 'POST', { patch: payload })
