@@ -13,7 +13,7 @@
  * 不 import 任何 Harness Client 包：控件自己写，样式只用主题 token。
  */
 window.__ModuleLoader__.load({
-  id: '@lead/dsh-mqtt-bridge',
+  id: 'dsh-mqtt-bridge',
   factory: (require) => {
     const React = require('react')
     const h = React.createElement
@@ -697,7 +697,7 @@ window.__ModuleLoader__.load({
       }, (props) => h(PanelWithI18n, { ...props, t }))), 'mqtt-bridge: settings entry')
       // Plugin Manager 里本 bundle 页面上的配置区
       ctx.effect(() => ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
-        name: 'plugins.bundle.config', key: '@lead/dsh-mqtt-bridge',
+        name: 'plugins.bundle.config', key: 'dsh-mqtt-bridge',
       }, (props) => h(PanelWithI18n, { ...props, t }))), 'mqtt-bridge: bundle config entry')
     }
 
