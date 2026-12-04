@@ -910,6 +910,14 @@ ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
 - `deliverReplyByMessageId` **总是先把回复写入 answers 缓存**，之后发起的 `remote_wait` 立即命中；
 - `deliverReplyToSession` 投递前先调用 `interruptWaiterForSession`，已有等待者时直接作为工具结果交付。
 
+### 21.5.2 子智能体隔离（v0.4.3）
+
+子智能体（`SessionHeader.origin === 'subagent'` / 有 `parentSession` / `delegationDepth > 0`）**不允许**使用跨机工具，也不接收花名册与远端消息：
+
+- 所有 `remote_*` / `local_spawn_session` 工具注册时带 `when: (context) => !isSubagent(context.agent.id)`，子智能体那一步看不到这些工具；
+- 花名册系统提示与 context inbox 对 subagent 会话返回空；
+- 投递层拒收子智能体作为目标（`rejected: subagent-not-addressable`），避免消息落进随时结束的会话。
+
 ### 21.6 已知边界
 
 - 消息记录过期（7 天）后再回复会被拒绝，需要重新发起。

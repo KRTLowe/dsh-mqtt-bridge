@@ -459,6 +459,41 @@ check('工具：remote_send 会等回执并返回「已送达」文案', async (
   assert.match(noWait.text, /未等待回执/)
 })
 
+check('Bridge：isSubagent 依据 SessionHeader 判定', () => {
+  const bridge = new Bridge({ sessions: { get: (id) => ({ header: id === 'sub1' ? { origin: 'subagent' } : id === 'sub2' ? { parentSession: 'p' } : id === 'sub3' ? { delegationDepth: 1 } : {} }) } }, { version: 't', profile: 'w' })
+  assert.equal(bridge.isSubagent('sub1'), true)
+  assert.equal(bridge.isSubagent('sub2'), true)
+  assert.equal(bridge.isSubagent('sub3'), true)
+  assert.equal(bridge.isSubagent('main'), false)
+  assert.equal(bridge.isSubagent({ header: { origin: 'subagent' } }), true)
+  assert.equal(bridge.isSubagent(''), false)
+})
+
+check('工具：子智能体看不到跨机工具（when=false）', () => {
+  const defs = []
+  const opts = []
+  const ctx = { tools: { register: (definition, options) => { defs.push(definition); opts.push(options); return () => {} } } }
+  const bridge = {
+    ctx,
+    config: {},
+    isSubagent: (id) => id === 'sub-agent',
+    noteToolSession() {},
+    sendFromTool: async () => ({ messageId: 'm', to: 'n/x' }),
+    waitForAck: async () => ({ status: 'accepted', body: {} }),
+  }
+  registerTools(bridge)
+  const names = defs.map((d) => d.name)
+  for (const name of ['remote_agents', 'remote_send', 'remote_reply', 'remote_wait', 'remote_status', 'remote_spawn_session', 'local_spawn_session']) {
+    assert.ok(names.includes(name), `缺少工具 ${name}`)
+  }
+  defs.forEach((definition, index) => {
+    const when = opts[index]?.when
+    assert.equal(typeof when, 'function', `${definition.name} 应带 when 条件`)
+    assert.equal(when({ agent: { id: 'sub-agent' } }), false, `${definition.name} 在子智能体里应不可见`)
+    assert.equal(when({ agent: { id: 'main-session' } }), true, `${definition.name} 在主会话应可见`)
+  })
+})
+
 const failed = results.filter((item) => !item.ok)
 console.log(`\n=== ${results.length - failed.length}/${results.length} passed`)
 process.exit(failed.length === 0 ? 0 : 1)
