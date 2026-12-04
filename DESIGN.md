@@ -923,3 +923,38 @@ ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
 - 消息记录过期（7 天）后再回复会被拒绝，需要重新发起。
 - 目标节点离线时消息仍走 QoS1；broker 不为无订阅客户端排队，恢复后不会补投历史消息。
 - 别名路由仍保留，但只用于「确实想找该别名的当前会话」，不建议用于回复。
+
+## 22. 跨节点共享板（v0.5.0）
+
+解决「跨机器的智能体看不到彼此的任务板 / 制度」：在 mqtt-bridge 里加一层共享板。
+
+### 22.1 数据模型
+
+三类条目：`task`（任务）、`notice`（通知）、`policy`（硬性制度，如协作工作流、项目开发规范）。
+
+```json
+{"id":"notice-20261204-abc123","kind":"notice","title":"…","body":"…","status":"todo",
+ "owner":"…","tags":["bvd"],"rev":2,"updatedBy":"node-a","updatedAt":"…"}
+```
+
+### 22.2 同步
+
+- 每条一个 retained 主题：`dsh/v1/board/<kind>/<id>`
+- 所有节点订阅 `dsh/v1/board/#`
+- 写入 = 发布 retained JSON；删除 = 发 tombstone（`deleted:true`，保留 7 天）
+- 按 `rev` 合并，旧版本自动忽略；本机再落盘 `$DSH_HOME/mqtt-bridge/board.json`
+- 断线重连后靠 retained 补齐
+
+### 22.3 权限
+
+`boardPolicyWriters` 配置项列出可写 `policy` 的节点（默认空 = 无人可写）。
+我们的部署设为 `['node-a']`：Kaya 写制度，peer / peer2 只读。
+task / notice 所有节点可写。
+
+### 22.4 工具
+
+`board_list` / `board_get` / `board_create` / `board_update` / `board_delete`，与 remote_* 一样**只对主会话可见**（子智能体拿不到）。
+
+### 22.5 面板
+
+设置页新增「共享板」tab：列表 + 新建/编辑/删除；制度只有授权节点保存成功（其余返回 policy-write-forbidden）。

@@ -16,6 +16,7 @@ const { Ledger, RingLog, RateLimiter } = await import('../lib/store.js')
 const { Bridge } = await import('../lib/bridge.js')
 const { MqttConnection } = await import('../lib/mqtt.js')
 const { RoutingStore } = await import('../lib/routing.js')
+const { BoardStore, makeBoardId } = await import('../lib/board.js')
 const { registerTools } = await import('../lib/tools.js')
 
 const results = []
@@ -492,6 +493,39 @@ check('工具：子智能体看不到跨机工具（when=false）', () => {
     assert.equal(when({ agent: { id: 'sub-agent' } }), false, `${definition.name} 在子智能体里应不可见`)
     assert.equal(when({ agent: { id: 'main-session' } }), true, `${definition.name} 在主会话应可见`)
   })
+})
+
+check('BoardStore：增删改查、rev 冲突与落盘恢复', () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'board-')), 'board.json')
+  const store = new BoardStore({ file, policyWriters: ['node-a'] })
+  store.load()
+  const id = makeBoardId('task')
+  const base = { id, kind: 'task', title: '做一件事', body: '正文', status: 'todo', rev: 1, updatedBy: 'node-a', updatedAt: new Date().toISOString() }
+  assert.equal(store.apply(base).ok, true)
+  assert.equal(store.list().length, 1)
+  assert.equal(store.get(id).title, '做一件事')
+  // 旧 rev 被拒
+  assert.equal(store.apply({ ...base, title: '旧版本', rev: 1 }).ok, false)
+  // 新 rev 接受
+  assert.equal(store.apply({ ...base, title: '新版本', rev: 2 }).ok, true)
+  // 落盘恢复
+  const again = new BoardStore({ file, policyWriters: ['node-a'] })
+  again.load()
+  assert.equal(again.get(id).title, '新版本')
+  // 删除写墓碑
+  assert.equal(again.remove(id, 'node-a').ok, true)
+  assert.equal(again.get(id), undefined)
+})
+
+check('BoardStore：policy 只有授权节点能写', () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'board-')), 'board.json')
+  const store = new BoardStore({ file, policyWriters: ['node-a'] })
+  store.load()
+  const policy = { id: 'policy-x', kind: 'policy', title: '规范', body: '...', rev: 1, updatedBy: 'node-b', updatedAt: new Date().toISOString() }
+  const denied = store.apply(policy)
+  assert.equal(denied.ok, false)
+  assert.match(denied.reason, /policy-write-forbidden/)
+  assert.equal(store.apply({ ...policy, updatedBy: 'node-a' }).ok, true)
 })
 
 const failed = results.filter((item) => !item.ok)

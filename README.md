@@ -8,6 +8,7 @@
 - **有配置面板**：DSH 设置页「远程桥」里改 broker/账号/别名，保存即热重载，带总开关。
 - **智能体工具**：`remote_agents` / `remote_send` / `remote_reply` / `remote_status` / `remote_wait` / `remote_spawn_session` / `local_spawn_session`；**只在主会话可见**，子智能体拿不到。
 - **花名册**：每个节点把声明过的别名发布成 retained 状态，在线节点自动出现在系统提示里。
+- **跨节点共享板**：task / notice / policy 三类条目经 retained 主题同步，任何节点可查；制度只有授权节点（默认 Kaya）可写。
 - **会话自适应**：别名可绑 `auto`，跟着当前活跃会话走；会话归档/消失时自动改跟。
 - **密码安全**：存 `ctx.credentials`，配置文件里没有明文。
 

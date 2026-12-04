@@ -211,3 +211,23 @@ remote_spawn_session({ to: "node-b", task: "..." })               // 指定进�
 - 写 `ack: "none"` 可立即返回，不等回执。
 - `remote_status({ messageId })` 随时查某条消息的当前状态。
 - 重复回执按 `messageId` 去重，只显示一次。
+
+## 跨节点共享板
+
+三类条目，所有节点共享：
+
+| kind | 用途 | 谁能写 |
+|---|---|---|
+| `task` | 任务、负责人、状态 | 所有节点 |
+| `notice` | 广播通知 | 所有节点 |
+| `policy` | 硬性制度（协作工作流、项目规范） | 仅 `boardPolicyWriters` 里的节点（默认 Kaya） |
+
+工具：`board_list` / `board_get` / `board_create` / `board_update` / `board_delete`。
+
+```js
+board_list({ kind: "policy" })          // 看有哪些制度
+board_get({ id: "policy-20261204-…" })  // 读全文
+board_create({ kind: "task", title: "…", body: "…", status: "todo" })
+```
+
+同步靠 retained 主题 `dsh/v1/board/<kind>/<id>`，重启/断线后自动补齐；本机落盘 `board.json`。

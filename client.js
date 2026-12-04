@@ -13,7 +13,7 @@
  * 不 import 任何 Harness Client 包：控件自己写，样式只用主题 token。
  */
 window.__ModuleLoader__.load({
-  id: 'dsh-mqtt-bridge',
+  id: '@lead/dsh-mqtt-bridge',
   factory: (require) => {
     const React = require('react')
     const h = React.createElement
@@ -40,6 +40,17 @@ window.__ModuleLoader__.load({
       tabsConnection: 'Connection',
       tabsRouting: 'Routing',
       tabsObserve: 'Activity',
+      tabsBoard: 'Shared board',
+      boardEmpty: 'No entries yet',
+      boardNew: 'New entry',
+      boardTitle: 'Title',
+      boardBody: 'Body (markdown)',
+      boardKind: 'Kind',
+      boardStatus: 'Status',
+      boardSave: 'Save',
+      boardDelete: 'Delete',
+      boardPolicyHint: 'Policies are writable only by authorized nodes',
+      boardSelect: 'Select an entry',
       url: 'Broker URL',
       nodeId: 'Node id',
       username: 'Username',
@@ -119,6 +130,17 @@ window.__ModuleLoader__.load({
       tabsConnection: '连接',
       tabsRouting: '寻址',
       tabsObserve: '观测',
+      tabsBoard: '共享板',
+      boardEmpty: '还没有条目',
+      boardNew: '新建条目',
+      boardTitle: '标题',
+      boardBody: '正文（markdown）',
+      boardKind: '类型',
+      boardStatus: '状态',
+      boardSave: '保存',
+      boardDelete: '删除',
+      boardPolicyHint: '制度只有授权节点可写',
+      boardSelect: '选择条目',
       url: 'Broker 地址',
       nodeId: '节点标识',
       username: '用户名',
@@ -269,6 +291,9 @@ window.__ModuleLoader__.load({
       const [test, setTest] = React.useState({ to: '', text: '来自配置面板的连通性测试' })
       const [secretInput, setSecretInput] = React.useState('')
       const [sessions, setSessions] = React.useState([])
+      const [board, setBoard] = React.useState([])
+      const [boardSel, setBoardSel] = React.useState('')
+      const [boardDraft, setBoardDraft] = React.useState({ kind: 'notice', title: '', body: '', status: 'todo' })
 
       const loadConfig = React.useCallback(async () => {
         const json = await api('/plugin/mqtt-bridge/config')
@@ -277,16 +302,18 @@ window.__ModuleLoader__.load({
       }, [])
 
       const loadLive = React.useCallback(async () => {
-        const [st, pr, lg, ss] = await Promise.all([
+        const [st, pr, lg, ss, bd] = await Promise.all([
           api('/plugin/mqtt-bridge/status'),
           api('/plugin/mqtt-bridge/peers').catch(() => null),
           api('/plugin/mqtt-bridge/log?limit=20').catch(() => ({ items: [] })),
           api('/plugin/mqtt-bridge/sessions').catch(() => null),
+          api('/plugin/mqtt-bridge/board').catch(() => null),
         ])
         setStatus(st)
         if (pr) setPeers(pr)
         setLogs(lg.items || [])
         if (ss) setSessions(ss.value || [])
+        if (bd) setBoard(bd.entries || [])
       }, [])
 
       React.useEffect(() => {
@@ -519,6 +546,78 @@ window.__ModuleLoader__.load({
         h('td', {}, (item.to || item.from || '')),
         h('td', {}, item.result || item.chars || '')))
 
+      const boardSave = async () => {
+        setBusy('board')
+        setNote(null)
+        try {
+          if (boardSel) {
+            await api('/plugin/mqtt-bridge/board', 'POST', {
+              action: 'update', id: boardSel,
+              patch: { title: boardDraft.title, body: boardDraft.body, status: boardDraft.status },
+            })
+          } else {
+            await api('/plugin/mqtt-bridge/board', 'POST', {
+              action: 'create',
+              entry: { ...boardDraft },
+            })
+          }
+          await loadLive()
+          setNote({ kind: 'good', text: t('saved') })
+        } catch (error) {
+          setNote({ kind: 'bad', text: `${t('failed')}: ${String(error?.message || error)}` })
+        } finally {
+          setBusy('')
+        }
+      }
+      const boardRemove = async () => {
+        if (!boardSel) return
+        setBusy('board')
+        try {
+          await api('/plugin/mqtt-bridge/board', 'POST', { action: 'delete', id: boardSel })
+          setBoardSel('')
+          setBoardDraft({ kind: 'notice', title: '', body: '', status: 'todo' })
+          await loadLive()
+        } catch (error) {
+          setNote({ kind: 'bad', text: `${t('failed')}: ${String(error?.message || error)}` })
+        } finally {
+          setBusy('')
+        }
+      }
+      const boardTab = h('div', { className: 'mb-card' },
+        h('div', { className: 'mb-row' },
+          h('span', { className: 'mb-label' }, t('tabsBoard')),
+          h('button', {
+            className: 'mb-btn', disabled: busy !== '',
+            onClick: () => { setBoardSel(''); setBoardDraft({ kind: 'notice', title: '', body: '', status: 'todo' }) },
+          }, t('boardNew'))),
+        board.length === 0
+          ? h('span', { className: 'mb-msg' }, t('boardEmpty'))
+          : h('table', { className: 'mb-table' }, h('thead', {}, h('tr', {},
+            h('th', {}, t('boardKind')), h('th', {}, t('boardTitle')), h('th', {}, t('boardStatus')), h('th', {}, 'rev'))),
+          h('tbody', {}, board.map((entry) => h('tr', {
+            key: entry.id, style: { cursor: 'pointer' },
+            onClick: () => {
+              setBoardSel(entry.id)
+              setBoardDraft({ kind: entry.kind, title: entry.title, body: entry.body || '', status: entry.status || 'todo' })
+            },
+          },
+          h('td', {}, entry.kind), h('td', {}, entry.title), h('td', {}, entry.status || ''), h('td', {}, String(entry.rev)))))),
+        h('div', { className: 'mb-row' },
+          h('span', { className: 'mb-label' }, boardSel ? boardSel : t('boardNew'))),
+        h('div', { className: 'mb-row' },
+          h(TextInput, { value: boardDraft.title, placeholder: t('boardTitle'), onChange: (v) => setBoardDraft((d) => ({ ...d, title: v })) }),
+          h(TextInput, { small: true, value: boardDraft.status, placeholder: t('boardStatus'), onChange: (v) => setBoardDraft((d) => ({ ...d, status: v })) })),
+        h('div', { className: 'mb-row' },
+          h('textarea', {
+            className: 'mb-input', rows: 6, value: boardDraft.body, placeholder: t('boardBody'),
+            style: { width: '100%', fontFamily: 'inherit' },
+            onChange: (event) => setBoardDraft((d) => ({ ...d, body: event.target.value })),
+          })),
+        h('div', { className: 'mb-row' },
+          h('button', { className: 'mb-btn primary', disabled: busy !== '' || !boardDraft.title, onClick: () => void boardSave() }, t('boardSave')),
+          boardSel ? h('button', { className: 'mb-btn', disabled: busy !== '', onClick: () => void boardRemove() }, t('boardDelete')) : null,
+          h('span', { className: 'mb-msg' }, t('boardPolicyHint'))))
+
       const observeTab = h('div', { className: 'mb-card' },
         h('div', { className: 'mb-row' }, h('span', { className: 'mb-label' }, t('peers')),
           status.rosterSize === 0 ? h('span', { className: 'mb-msg' }, t('peersEmpty')) : null),
@@ -572,8 +671,9 @@ window.__ModuleLoader__.load({
         h('div', { className: 'mb-tabs' },
           h('button', { className: 'mb-tab', role: 'tab', 'aria-selected': String(tab === 'connection'), onClick: () => setTab('connection') }, t('tabsConnection')),
           h('button', { className: 'mb-tab', role: 'tab', 'aria-selected': String(tab === 'routing'), onClick: () => setTab('routing') }, t('tabsRouting')),
-          h('button', { className: 'mb-tab', role: 'tab', 'aria-selected': String(tab === 'observe'), onClick: () => setTab('observe') }, t('tabsObserve'))),
-        tab === 'connection' ? connectionTab : tab === 'routing' ? routingTab : observeTab,
+          h('button', { className: 'mb-tab', role: 'tab', 'aria-selected': String(tab === 'observe'), onClick: () => setTab('observe') }, t('tabsObserve')),
+          h('button', { className: 'mb-tab', role: 'tab', 'aria-selected': String(tab === 'board'), onClick: () => setTab('board') }, t('tabsBoard'))),
+        tab === 'connection' ? connectionTab : tab === 'routing' ? routingTab : tab === 'board' ? boardTab : observeTab,
         h('div', { className: 'mb-row' },
           h('button', { className: 'mb-btn primary', disabled: busy !== '', onClick: () => void save() },
             busy === 'save' ? t('saving') : t('save')),
@@ -595,7 +695,7 @@ window.__ModuleLoader__.load({
       }, (props) => h(PanelWithI18n, { ...props, t }))), 'mqtt-bridge: settings entry')
       // Plugin Manager 里本 bundle 页面上的配置区
       ctx.effect(() => ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
-        name: 'plugins.bundle.config', key: 'dsh-mqtt-bridge',
+        name: 'plugins.bundle.config', key: '@lead/dsh-mqtt-bridge',
       }, (props) => h(PanelWithI18n, { ...props, t }))), 'mqtt-bridge: bundle config entry')
     }
 
