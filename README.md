@@ -6,7 +6,7 @@
 
 - **零运行时依赖**：自带精简 MQTT 5 客户端（`lib/mqtt.js`），拷目录即可，目标机不需要 `npm install`。
 - **有配置面板**：DSH 设置页「远程桥」里改 broker/账号/别名，保存即热重载，带总开关。
-- **智能体工具**：`remote_agents` / `remote_send` / `remote_reply` / `remote_status` / `remote_wait` / `remote_spawn_session` / `local_spawn_session`；**只在主会话可见**，子智能体拿不到。
+- **智能体工具**：`remote_agents` / `remote_send` / `remote_reply` / `remote_status` / `remote_wait` / `remote_spawn_session`；**只在主会话可见**，子智能体拿不到。
 - **花名册**：每个节点把声明过的别名发布成 retained 状态，在线节点自动出现在系统提示里。
 - **跨节点共享板**：task / notice / policy 三类条目经 retained 主题同步，任何节点可查；制度只有授权节点（默认 Kaya）可写。
 - **会话自适应**：别名可绑 `auto`，跟着当前活跃会话走；会话归档/消失时自动改跟。
@@ -23,8 +23,8 @@
 
 | 项 | 值 |
 |---|---|
-| Broker | `mqtts://mqtt.example.com:8883`（EMQX 5.8.9 + Let's Encrypt，broker-host 云主机） |
-| 节点 | `node-a`（别名 `lead`）、`node-b`（别名 `peer`） |
+| Broker | `mqtts://mqtt.broker-host.cn:8883`（EMQX 5.8.9 + Let's Encrypt，broker-host 云主机） |
+| 节点 | `node-a`（别名 `lead`）、`node-b`（别名 `sofia`） |
 | 密码 | 存 `ctx.credentials`（grant 记录 `mqtt-bridge/<nodeId>`） |
 | 文档 | [broker-host 配置步骤](docs/EMQX.md) · [完整用法](docs/DETAIL.md) |
 

@@ -484,7 +484,7 @@ check('工具：子智能体看不到跨机工具（when=false）', () => {
   }
   registerTools(bridge)
   const names = defs.map((d) => d.name)
-  for (const name of ['remote_agents', 'remote_send', 'remote_reply', 'remote_wait', 'remote_status', 'remote_spawn_session', 'local_spawn_session', 'board_list', 'board_get', 'board_create', 'board_update', 'board_delete']) {
+  for (const name of ['remote_agents', 'remote_send', 'remote_reply', 'remote_wait', 'remote_status', 'remote_spawn_session', 'board_list', 'board_get', 'board_create', 'board_update', 'board_delete']) {
     assert.ok(names.includes(name), `缺少工具 ${name}`)
   }
   defs.forEach((definition, index) => {

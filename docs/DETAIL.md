@@ -5,7 +5,7 @@
 ## 能做什么
 
 - **唤起会话**：给某个节点上的某个别名发一条消息，对方会话被唤醒；进程里没有 live Agent 时先恢复，未绑定的别名按配置新建会话。
-- **六个工具**：`remote_agents` / `remote_send` / `remote_reply` / `remote_wait` / `remote_spawn_session` / `local_spawn_session`，配 `节点/别名` 寻址。
+- **五个工具**：`remote_agents` / `remote_send` / `remote_reply` / `remote_status` / `remote_wait` / `remote_spawn_session`（`local_spawn_session` 已不再暴露给智能体），配 `节点/别名` 寻址。
 - **知道彼此**：每个节点把「配置里声明过的别名」发布成 retained 状态；在线节点与别名会自动出现在系统提示的花名册摘要里。
 - **回执与回信**：`accepted` / `done` / `rejected`；`expectReply` 时对方回合结束自动回发最后一段回答，或用 `remote_reply` 显式回复。
 - **派生会话**：`remote_spawn_session` 让对方网关直接开一个新会话承载这件事，旧会话完全不参与。
@@ -40,12 +40,12 @@
 同一个节点上可以挂多个别名，每个别名绑死一个会话——这样两条互不相干的对话
 就能各自独立，互不串台。
 
-**接收端**（例如 peer 那台）的 `config.json`：
+**接收端**（例如 sofia 那台）的 `config.json`：
 
 ```json
 {
   "agents": [
-    { "alias": "peer",  "sessionId": "session-xxxx", "role": "主线路" },
+    { "alias": "sofia",  "sessionId": "session-xxxx", "role": "主线路" },
     { "alias": "alpha",  "sessionId": "session-aaaa" },
     { "alias": "beta",   "sessionId": "session-bbbb" }
   ]
@@ -83,7 +83,6 @@
 | 工具 | 作用 |
 |---|---|
 | `remote_spawn_session({ to, task, alias?, cwd?, preset?, takeoverAlias? })` | 在远端节点新建会话，把 task 交进去，返回新地址 `节点/别名` |
-| `local_spawn_session({ task, alias?, cwd?, preset?, takeover? })` | 在本节点做同样的事 |
 
 `takeoverAlias`：把对方某个现有别名的控制权转给新会话（后续发到该别名的消息进入新会话）。
 
