@@ -38,7 +38,7 @@ check('nodeId 推导与清洗', () => {
 })
 
 check('配置：默认值 + 别名冲突拒绝', () => {
-  const ok = validateConfig({ agents: [{ alias: 'kaya', sessionId: 's1' }, { alias: 'theo', sessionId: 's2' }] })
+  const ok = validateConfig({ agents: [{ alias: 'lead', sessionId: 's1' }, { alias: 'theo', sessionId: 's2' }] })
   assert.equal(ok.ok, true)
   assert.equal(ok.value.agents.length, 2)
   const dupSession = validateConfig({ agents: [{ alias: 'a', sessionId: 's1' }, { alias: 'b', sessionId: 's1' }] })
@@ -62,7 +62,7 @@ check('配置：保存与读回（0600）', () => {
 check('信封：生成/校验/拒绝', () => {
   const env = createEnvelope({
     type: 'prompt',
-    from: { node: 'a', alias: 'kaya' },
+    from: { node: 'a', alias: 'lead' },
     to: { kind: 'alias', node: 'b', name: 'theo' },
     body: { text: 'hi' },
   })
@@ -77,9 +77,9 @@ check('信封：生成/校验/拒绝', () => {
 check('framing 带上来路与回信地址', () => {
   const env = createEnvelope({
     type: 'prompt',
-    from: { node: 'a', alias: 'kaya', session: 's' },
+    from: { node: 'a', alias: 'lead', session: 's' },
     to: { kind: 'alias', node: 'b', name: 'theo' },
-    replyTo: 'dsh/v1/a/inbox/kaya',
+    replyTo: 'dsh/v1/a/inbox/lead',
     correlationId: 'c1',
     expectReply: true,
     body: { text: '正文' },
@@ -87,7 +87,7 @@ check('framing 带上来路与回信地址', () => {
   const text = renderFraming(env)
   assert.match(text, /\[REMOTE MESSAGE\]/)
   assert.match(text, /from_node: a/)
-  assert.match(text, /reply_to: dsh\/v1\/a\/inbox\/kaya/)
+  assert.match(text, /reply_to: dsh\/v1\/a\/inbox\/lead/)
   assert.match(text, /expect_reply: true/)
   assert.match(text, /正文$/)
 })
@@ -101,10 +101,10 @@ check('地址解析', () => {
 
 check('路由：alias / session / group / 未知', () => {
   const agents = [
-    { alias: 'kaya', sessionId: 's1', mode: 'queue' },
+    { alias: 'lead', sessionId: 's1', mode: 'queue' },
     { alias: 'theo', sessionId: 's2', mode: 'steer' },
   ]
-  const groups = [{ name: 'kaloslab', members: ['kaya', 'theo'] }]
+  const groups = [{ name: 'kaloslab', members: ['lead', 'theo'] }]
   const ctx = { nodeId: 'n1', agents, groups }
   const aliasTarget = resolveTargets(createEnvelope({ type: 'prompt', from: { node: 'x' }, to: { kind: 'alias', node: 'n1', name: 'theo' }, body: { text: '' } }), ctx)
   assert.equal(aliasTarget.ok, true)
@@ -118,14 +118,14 @@ check('路由：alias / session / group / 未知', () => {
   const unknown = resolveTargets(createEnvelope({ type: 'prompt', from: { node: 'x' }, to: { kind: 'alias', name: 'ghost' }, body: { text: '' } }), ctx)
   assert.equal(unknown.ok, false)
   assert.equal(unknown.code, 'unknown-alias')
-  assert.deepEqual(unknown.candidates, ['n1/kaya', 'n1/theo'])
+  assert.deepEqual(unknown.candidates, ['n1/lead', 'n1/theo'])
 
-  const wrongNode = resolveTargets(createEnvelope({ type: 'prompt', from: { node: 'x' }, to: { kind: 'alias', node: 'n2', name: 'kaya' }, body: { text: '' } }), ctx)
+  const wrongNode = resolveTargets(createEnvelope({ type: 'prompt', from: { node: 'x' }, to: { kind: 'alias', node: 'n2', name: 'lead' }, body: { text: '' } }), ctx)
   assert.equal(wrongNode.code, 'wrong-node')
 })
 
 check('主题分类', () => {
-  assert.equal(classifyTopic('dsh/v1/n1/inbox/kaya', 'dsh/v1', 'n1').kind, 'inbox')
+  assert.equal(classifyTopic('dsh/v1/n1/inbox/lead', 'dsh/v1', 'n1').kind, 'inbox')
   assert.equal(classifyTopic('dsh/v1/n1/status', 'dsh/v1', 'n1').kind, 'status')
   assert.equal(classifyTopic('dsh/v1/n2/receipt/abc', 'dsh/v1', 'n1').address, 'abc')
   assert.equal(classifyTopic('dsh/v1/group/g1', 'dsh/v1', 'n1').group, 'g1')
@@ -172,8 +172,8 @@ check('Bridge 纯逻辑：地址解析与状态快照', () => {
     nodeId: 'n1',
     enabled: false,
     topicPrefix: 'dsh/v1',
-    agents: [{ alias: 'kaya', sessionId: 's1', mode: 'queue', tags: [], allowFrom: [], role: '', createCwd: '', createPreset: '' }],
-    groups: [{ name: 'kaloslab', members: ['kaya'] }],
+    agents: [{ alias: 'lead', sessionId: 's1', mode: 'queue', tags: [], allowFrom: [], role: '', createCwd: '', createPreset: '' }],
+    groups: [{ name: 'kaloslab', members: ['lead'] }],
   }
   bridge.nodeId = 'n1'
   bridge.topicPrefix = 'dsh/v1'
@@ -182,15 +182,15 @@ check('Bridge 纯逻辑：地址解析与状态快照', () => {
   assert.deepEqual(direct.envelopeTarget, { kind: 'alias', node: 'node-b', name: 'theo' })
   const group = bridge.resolveOutboundAddress('group:kaloslab')
   assert.equal(group.topic, 'dsh/v1/group/kaloslab')
-  const local = bridge.resolveOutboundAddress('kaya')
-  assert.equal(local.topic, 'dsh/v1/n1/inbox/kaya')
+  const local = bridge.resolveOutboundAddress('lead')
+  assert.equal(local.topic, 'dsh/v1/n1/inbox/lead')
   assert.throws(() => bridge.resolveOutboundAddress('ghost'), /unknown address/)
-  assert.equal(bridge.aliasForSession('s1'), 'kaya')
+  assert.equal(bridge.aliasForSession('s1'), 'lead')
   assert.equal(bridge.isAllowed('node-b'), false)
   const snapshot = bridge.statusSnapshot()
   assert.equal(snapshot.enabled, false)
   assert.equal(snapshot.nodeId, 'n1')
-  assert.equal(snapshot.aliases[0].alias, 'kaya')
+  assert.equal(snapshot.aliases[0].alias, 'lead')
 })
 
 check('Bridge：状态信封的 to 反解', () => {
