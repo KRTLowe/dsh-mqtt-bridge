@@ -958,3 +958,20 @@ task / notice 所有节点可写。
 ### 22.5 面板
 
 设置页新增「共享板」tab：列表 + 新建/编辑/删除；制度只有授权节点保存成功（其余返回 policy-write-forbidden）。
+
+## 23. spawn 会话的回复指引（v0.5.4）
+
+远端 spawn 出来的会话原本只收到任务正文，不知道「结果要发回去给谁、用什么发」，
+导致它在会话里写完结论就结束，发起方什么都收不到。
+
+现在 `handleRemoteSpawn` 会把发件地址（`节点/别名`，没有别名时用 `节点/session:<会话ID>`）
+与消息 ID 一起传进 `spawnSession`，注入到新会话的首条消息里：
+
+```
+## 回复方式（重要）
+这条任务来自远端节点 <node> 的 MQTT 消息（消息 ID <id>），对方看不到本会话界面。
+做完后必须用 remote_send 把结果发回去：remote_send({ to: "<node>/<alias>", text: "……" })
+不要用 remote_spawn_session 再开新会话；也不要只在会话里写结论——不调用 remote_send，对方收不到任何东西。
+```
+
+本地 `local_spawn_session`（已不对智能体暴露）与工具路径的 spawn 不带 `replyAddress`，不追加这段。
