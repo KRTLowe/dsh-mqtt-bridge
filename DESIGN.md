@@ -975,3 +975,15 @@ task / notice 所有节点可写。
 ```
 
 本地 `local_spawn_session`（已不对智能体暴露）与工具路径的 spawn 不带 `replyAddress`，不追加这段。
+
+## 24. expectReply 与自动回信（v0.5.5）
+
+`autoReply` 只对 `expectReply === true` 的入站消息生效：回合结束时把最后一段 assistant 正文当回答发回去。
+这对「一次性请求」很方便，但对聊天客户端不合适——用户在客户端会收到自己没有索要的正文。
+
+约定：
+
+- **外部客户端（如桌面宠物）发 `expectReply: false`**：不开自动回信，只回显式 `remote_reply` 的内容。
+- 该客户端所在节点需把 `wake` 设为 `always`，否则 `expect-reply` 策略下消息不唤起智能体。
+- 为免模型误以为「不用回」，`expectReply === false` 且带 `correlationId` 时，framing 会明确写一句：
+  「对方关闭了自动回信：只回显式调用 remote_reply 的内容，请务必用 remote_reply(...) 回复」。
