@@ -18,6 +18,7 @@ const { MqttConnection } = await import('../lib/mqtt.js')
 const { RoutingStore } = await import('../lib/routing.js')
 const { BoardStore, makeBoardId } = await import('../lib/board.js')
 const { registerTools } = await import('../lib/tools.js')
+const { buildUserMessage } = await import('../lib/delivery.js')
 
 const results = []
 function check(name, fn) {
@@ -90,6 +91,24 @@ check('framing 带上来路与回信地址', () => {
   assert.match(text, /reply_to: dsh\/v1\/a\/inbox\/lead/)
   assert.match(text, /expect_reply: true/)
   assert.match(text, /正文$/)
+})
+
+check('投递消息文案带上发送方会话（from_session）', () => {
+  const env = createEnvelope({
+    type: 'prompt',
+    from: { node: 'a', alias: 'lead', session: 'session-aaa' },
+    to: { kind: 'alias', node: 'b', name: 'theo' },
+    body: { text: '正文' },
+  })
+  const text = buildUserMessage(env).content[0].text
+  assert.match(text, /from_session: session-aaa/, '消息文案应显示发送方会话')
+  const noSession = buildUserMessage(createEnvelope({
+    type: 'prompt',
+    from: { node: 'a' },
+    to: { kind: 'alias', node: 'b', name: 't' },
+    body: { text: 'x' },
+  }))
+  assert.doesNotMatch(noSession.content[0].text, /from_session:/, '没有 session 时不出现空字段')
 })
 
 check('地址解析', () => {
@@ -292,6 +311,19 @@ check('RoutingStore：过期记录查不到', () => {
   assert.equal(store.findOutbound('n1/old'), undefined)
 })
 
+check('RoutingStore：同一目标的上次落点会话可查（偏移提醒用）', () => {
+  const dir = join(mkdtempSync(join(tmpdir(), 'routing-')), 'routing')
+  const store = new RoutingStore({ dir })
+  store.load()
+  store.recordOutbound({ messageId: 'm1', correlationId: 'c1', intent: 'send', fromSession: 's1', toNode: 'n2', toAlias: 'peer' })
+  store.updateOutbound('m1', { state: 'accepted', stateAt: 100, deliveredTo: { node: 'n2', sessionId: 'session-old' } })
+  store.recordOutbound({ messageId: 'm2', correlationId: 'c2', intent: 'send', fromSession: 's1', toNode: 'n2', toAlias: 'peer' })
+  store.updateOutbound('m2', { state: 'accepted', stateAt: 200, deliveredTo: { node: 'n2', sessionId: 'session-new' } })
+  assert.equal(store.lastDeliveredSession('n2', 'peer', 's1'), 'session-new')
+  assert.equal(store.lastDeliveredSession('n2', 'peer', 's9'), '', '别的发件会话不串')
+  assert.equal(store.lastDeliveredSession('n3', 'peer', 's1'), '')
+})
+
 check('Bridge：inReplyTo 生成 message 目标并写入出站表', async () => {
   const dir = join(mkdtempSync(join(tmpdir(), 'routing-')), 'routing')
   const bridge = new Bridge({}, { version: 'test', profile: 'web' })
@@ -326,6 +358,26 @@ check('Bridge：指定 toSession 时生成 session 目标（新消息语义）',
   assert.deepEqual(published.env.to, { kind: 'session', node: 'n2', sessionId: 'session-abc' })
   assert.equal(published.env.intent, 'send')
   assert.equal(published.topic, 'dsh/v1/n2/inbox/session:session-abc')
+})
+
+check('Bridge：按别名发送时带上次落点（供回执做偏移提醒）', async () => {
+  const dir = join(mkdtempSync(join(tmpdir(), 'routing-')), 'routing')
+  const bridge = new Bridge({}, { version: 'test', profile: 'web' })
+  bridge.nodeId = 'n1'
+  bridge.topicPrefix = 'dsh/v1'
+  bridge.config = { ...bridge.config, enabled: true }
+  bridge.conn = { state: 'connected' }
+  bridge.routing = new RoutingStore({ dir })
+  bridge.routing.load()
+  bridge.routing.recordOutbound({ messageId: 'old1', correlationId: 'c0', intent: 'send', fromSession: 's1', toNode: 'n2', toAlias: 'peer' })
+  bridge.routing.updateOutbound('old1', { state: 'accepted', stateAt: 10, deliveredTo: { node: 'n2', sessionId: 'session-old' } })
+  bridge.publishEnvelope = async () => {}
+  const result = await bridge.send({ to: 'n2/peer', text: 'hi', sessionId: 's1' })
+  assert.equal(result.previousSession, 'session-old', '返回值应带上次落点')
+  assert.equal(bridge.routing.findOutbound(result.messageId).previousSession, 'session-old', '出站记录应存上次落点')
+  // 明确指定会话（不走别名）不需要偏移基准
+  const direct = await bridge.send({ to: 'n2/session:session-x', text: 'hi', sessionId: 's1' })
+  assert.equal(direct.previousSession, undefined)
 })
 
 check('Bridge：replyLastInbound 读持久表并可指定 messageId', async () => {
@@ -458,6 +510,50 @@ check('工具：remote_send 会等回执并返回「已送达」文案', async (
   // ack:none 立即返回
   const noWait = await send.execute({ to: 'node-b/peer', text: 'hi', ack: 'none' }, { agent: { id: 's1' } })
   assert.match(noWait.text, /未等待回执/)
+})
+
+check('工具：回执显示实际会话；落点和上次不一样时提醒', async () => {
+  const defs = []
+  const ctx = { tools: { register: (definition) => { defs.push(definition); return () => {} } } }
+  const bridge = {
+    ctx,
+    config: {},
+    noteToolSession() {},
+    sendFromTool: async () => ({ messageId: 'm1', to: 'node-b/peer', previousSession: 'session-old' }),
+    waitForAck: async () => ({ status: 'accepted', body: { deliveredTo: { node: 'node-b', sessionId: 'session-new' } } }),
+  }
+  registerTools(bridge)
+  const send = defs.find((d) => d.name === 'remote_send')
+  const out = await send.execute({ to: 'node-b/peer', text: 'hi' }, { agent: { id: 's1' } })
+  assert.match(out.text, /实际会话：session-new/)
+  assert.match(out.text, /和上次不同/)
+  assert.match(out.text, /to:"node-b\/session:session-old"/)
+  // 落点没变就不提醒
+  bridge.waitForAck = async () => ({ status: 'accepted', body: { deliveredTo: { node: 'node-b', sessionId: 'session-old' } } })
+  const same = await send.execute({ to: 'node-b/peer', text: 'hi' }, { agent: { id: 's1' } })
+  assert.match(same.text, /实际会话：session-old/)
+  assert.doesNotMatch(same.text, /和上次不同/)
+})
+
+check('工具：remote_status 显示实际会话与偏移标记', async () => {
+  const defs = []
+  const ctx = { tools: { register: (definition) => { defs.push(definition); return () => {} } } }
+  const bridge = {
+    ctx,
+    config: {},
+    noteToolSession() {},
+    routing: {
+      findOutbound: () => ({
+        messageId: 'm1', toNode: 'node-b', toAlias: 'peer', state: 'accepted',
+        deliveredTo: { node: 'node-b', sessionId: 'session-new' }, previousSession: 'session-old',
+      }),
+    },
+  }
+  registerTools(bridge)
+  const status = defs.find((d) => d.name === 'remote_status')
+  const out = await status.execute({ messageId: 'm1' })
+  assert.match(out.text, /实际会话：session-new/)
+  assert.match(out.text, /和上次不同（上次 session-old）/)
 })
 
 check('Bridge：isSubagent 依据 SessionHeader 判定', () => {

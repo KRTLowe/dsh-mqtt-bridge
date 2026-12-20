@@ -6,9 +6,9 @@
 | 版本 | v3.0（实现版；设计稿 v2.3 的决策保留，落地偏差见第 20 节） |
 | 目标运行时 | DeepSeek Harness 0.2.3-alpha.2 / 0.2.3-alpha.3（`@deepseek-ai/dsh`），Web profile |
 | 开发目录 | `/devep/dsh-mqtt-bridge/` |
-| 源码仓库 | https://www.kricto.cn:62110/koe/dsh-mqtt-bridge （私有） |
-| 生产 broker | `mqtts://mqtt.broker-host.cn:8883`（EMQX 5.8.9 + Let's Encrypt，broker-host） |
-| 在线节点 | `node-a`（10.0.0.8，别名 `lead`）、`node-b`（10.0.0.61，别名 `sofia`） |
+| 源码仓库 | https://git.example.com/koe/dsh-mqtt-bridge （私有） |
+| 生产 broker | `mqtts://mqtt.example.com:8883`（EMQX 5.8.9 + Let's Encrypt，broker-host） |
+| 在线节点 | `node-a`（192.0.2.10，别名 `lead`）、`node-b`（192.0.2.11，别名 `peer`） |
 | 插件形态 | 单 package，Host 半 + Client 半（bundle） |
 
 > 本文档保留**设计推理过程**（为什么这么做）；实际落地的取舍与踩过的坑集中在第 20 节，
@@ -44,7 +44,7 @@
 | D2 | 传输层用 MQTT 5 over TLS(8883) | mTLS | 先用「TLS + 每节点账号密码」跑通，mTLS 留 v1.1 |
 | D3 | 插件形态：进程内 Host bundle（方案 A） | 旁挂 sidecar | 只有进程内 `agent.followup()` 才能真唤起；也才能注册工具、标注消息来源 |
 | D4 | broker-host 只跑 broker，不装 DSH | 也当节点 | 少一个故障面，broker 与业务解耦 |
-| D5 | 别名：`lead` 代表 lead 会话，其余沿用智能体名（theo/sofia/iris/lukas/mira/nikos） | 全部用 `节点.会话` 形式 | 好记、和现有团队叫法一致 |
+| D5 | 别名：`lead` 代表 lead 会话，其余沿用智能体名（theo/peer/iris/lukas/peer2/nikos） | 全部用 `节点.会话` 形式 | 好记、和现有团队叫法一致 |
 | D6 | 全地址 `节点/别名`；裸别名仅在花名册唯一时接受 | 只用裸名 | 每个节点都有 `lead`，裸名必然歧义 |
 | D7 | 唤醒链路照搬 `dsh-schedule` 的成熟实现 | 自研 | `followup` + `sessions.flush` + `resolveAgent` waterfall 是 DSH 已验证的路径 |
 | D8 | 配置界面挂在 Plugin Manager 的 `plugins.bundle.config` 槽位 | 自造设置页 / iframe | 官方给插件配置留的正规位置，且直接拿到 Host 托管的配置表单对象 |
@@ -103,11 +103,11 @@ Client 半：plugins.bundle.config 槽位里的配置面板（第 13 节）
 ### 5.1 拓扑
 
 - `broker-host`：EMQX 5.x community，监听 8883(TLS)，Dashboard 18083 只对内网/VPN。
-- 各 DSH 机器：装本插件，配置 `mqtts://mqtt.broker-host.cn:8883`。
+- 各 DSH 机器：装本插件，配置 `mqtts://mqtt.example.com:8883`。
 
 ### 5.2 监听器与证书
 
-`mqtt.broker-host.cn` 用 Let's Encrypt（HTTP-01，`broker-host` 需开放 80 做签/续；否则走 DNS-01）。
+`mqtt.example.com` 用 Let's Encrypt（HTTP-01，`broker-host` 需开放 80 做签/续；否则走 DNS-01）。
 
 ```hocon
 listeners.ssl.default {
@@ -196,7 +196,7 @@ EMQX 用户名 = nodeId（可覆盖）
 | 别名表 = `(alias, sessionId)` 双向映射 | 出站时按 sessionId 反查别名填 `from_alias` |
 | 一个 session 只能绑一个 alias，一个 alias 只能绑一个 session | 违反则拒绝保存，避免路由歧义 |
 | `lead` 固定指 lead 会话 | 每个节点各一份，靠 `节点/别名` 区分 |
-| 其余沿用智能体名 | `theo`/`sofia`/`iris`/`lukas`/`mira`/`nikos` |
+| 其余沿用智能体名 | `theo`/`peer`/`iris`/`lukas`/`peer2`/`nikos` |
 | 未登记会话 | 用 `session:<sessionId>` 寻址 |
 | 别名可带名片字段 | `role` / `tags` / `mode`，用于发现（第 8 节） |
 
@@ -273,7 +273,7 @@ LWT: 同一 topic，payload {"node":..., "online": false, "ts":...}
 
 ```
 [REMOTE AGENTS] as_of=16:20:11Z
-- node-a   在线  lead(lead) theo(engineer) sofia(planner) ...
+- node-a   在线  lead(lead) theo(engineer) peer(planner) ...
 - lead-pc-akaya 在线  lead(lead) theo(engineer)
 用法: 跨节点用 remote_send({to:"节点/别名"})；本进程子智能体用 send_message。完整名片: remote_agents()
 ```
@@ -511,7 +511,7 @@ export const Config = z.object({
   nodeId: z.string().default(''),
 
   broker: z.object({
-    url: z.string().default('mqtts://mqtt.broker-host.cn:8883'),
+    url: z.string().default('mqtts://mqtt.example.com:8883'),
     clientId: z.string().default(''),        // 空 => dsh-<nodeId>
     username: z.string().default(''),        // 空 => nodeId
     passwordCredential: z.string().default(''), // 空 => mqtt/password/<nodeId>
@@ -716,7 +716,7 @@ ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
 | 4 | 出站镜像粒度 | 只发 `assistant/message` + `turn/end` | 待确认 |
 | 5 | 别名冲突 | 一 session 一别名，一别名一 session，违反即拒绝 | 待确认 |
 | 6 | EMQX 版本 | 5.x community，pin 具体小版本（如 5.8.x） | 待定 |
-| 7 | 证书 | `mqtt.broker-host.cn` + Let's Encrypt（HTTP-01 需 80 端口） | 已定 |
+| 7 | 证书 | `mqtt.example.com` + Let's Encrypt（HTTP-01 需 80 端口） | 已定 |
 | 8 | broker-host 是否跑 DSH | 否，只跑 broker | 已定 |
 
 > 1–5 若无人反对，实现时按「当前假设」执行，并在 DETAIL 文档里标注。
@@ -815,15 +815,15 @@ ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
 18. **MQTT DISCONNECT 必须走重连**：早期 `PACKET.DISCONNECT` 分支只把 `socket` 置空就返回，`state` 仍留 `connected`，于是 `publish` 一直对 `null` 写、keepalive 一直跳过，**永久假死**（实测卡了 69 分钟，期间对端消息全丢、自己状态不再发布）。现在 DISCONNECT 调 `fail()` 进入 `reconnecting`，并新增 `requireSocket()`：state 声称已连接但 socket 为空时立即判为断线并重连。触发源是 broker 的 `0x8d`（Keep Alive timeout）。
 19. **重连时不要重复 SUBSCRIBE**：CONNACK 已按保存的订阅表自动重订阅，`Bridge` 的 `connected` 回调又订阅一次，导致 broker 重复推送 retained 状态（实测同一节点一次启动刷 5 条花名册日志）。现在订阅表非空时跳过第二次订阅。
 20. **显式回复后不再自动回信**：`remote_reply` 发过 answer 后，要从该会话的待答队列里摘掉对应 correlationId，否则回合结束的自动回信会再发一遍，对端收到两条完全相同的 answer（实测复现）。新增 `dropPendingTurn()`，只摘命中的那条，队列里其他待答消息不受影响。
-21. **重启后不再凭空新建会话**：`auto` 别名依赖 `sessions.list()` 挑会话，而某些实例（sofia 的 alpha.3）在重启后该方法**始终返回空**，于是每条消息都新建一个会话。现在投递层在解析不到会话时先回退到配置里记住的 `lastSessionId`，用 `activateSession()` 直接恢复它；只有恢复失败才新建。配套修了 `toTarget()` 没把 `lastSessionId` 带进目标对象的问题。
+21. **重启后不再凭空新建会话**：`auto` 别名依赖 `sessions.list()` 挑会话，而某些实例（peer 的 alpha.3）在重启后该方法**始终返回空**，于是每条消息都新建一个会话。现在投递层在解析不到会话时先回退到配置里记住的 `lastSessionId`，用 `activateSession()` 直接恢复它；只有恢复失败才新建。配套修了 `toTarget()` 没把 `lastSessionId` 带进目标对象的问题。
 22. **订阅要有 SUBACK 超时与自愈**：broker 重启（本次是 apt-daily-upgrade 自动重启 EMQX）后重连，客户端可能出现「TCP 连着但 broker 上订阅数为 0」——因为 SUBSCRIBE 发出去没等到 SUBACK，而等待的 promise 没有超时，`.catch` 永远不触发，于是永久静默丢消息。现在 SUBSCRIBE 带 10 秒超时；记录每个过滤器是否被 SUBACK 确认；keepalive 每拍检查「注册的订阅数 > 已确认数」就补发（60 秒退避、在途去重）。
 23. **去重账本**：实现为 JSON 文件（`config.json.ledger`），未用 `ctx.storageDomain`（少一个依赖面）；语义不变：投递前先落盘。
 
 ### 20.3 已验证的端到端场景
 
 - 同机假远端 → 新建会话 → 唤醒 → `accepted`/`done`/`answer`（`test/e2e-remote.mjs`）
-- 跨机 A(node-a, 10.0.0.8) → B(node-b, 10.0.0.61)：投递、绑定复用、回执、回信全闭环
-- 跨机反向：B 的 `sofia` 主动给 A 的 `lead` 发消息，作为「收到任务消息」出现在 A 的会话里
+- 跨机 A(node-a, 192.0.2.10) → B(node-b, 192.0.2.11)：投递、绑定复用、回执、回信全闭环
+- 跨机反向：B 的 `peer` 主动给 A 的 `lead` 发消息，作为「收到任务消息」出现在 A 的会话里
 - TLS 正式 broker：`mqtt-smoke.mjs` 6/6（含越权订阅被 SUBACK 拒、LWT、retained）
 - 并发：两个会话同时发往同一远端别名，各收各的 answer（`answer sent for <各自 msgId>`）
 - 归档：目标会话归档后自动改跟可用会话并正常回复
@@ -833,9 +833,9 @@ ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
 
 ### 20.4 已完成（原计划外）
 
-- broker-host EMQX 5.8.9 + Let's Encrypt TLS：`mqtts://mqtt.broker-host.cn:8883`、两节点账号 + 文件 ACL、Dashboard 绑 127.0.0.1、续期钩子（见 docs/EMQX.md）
+- broker-host EMQX 5.8.9 + Let's Encrypt TLS：`mqtts://mqtt.example.com:8883`、两节点账号 + 文件 ACL、Dashboard 绑 127.0.0.1、续期钩子（见 docs/EMQX.md）
 - 密码迁移到 `ctx.credentials`（grant 记录 + 自动迁移 + 面板保存/清除按钮）
-- 对端身份改 `sofia`、心跳节奏修正（60s / 阈值 180s）
+- 对端身份改 `peer`、心跳节奏修正（60s / 阈值 180s）
 - `spawn` 派生会话、`remote_reply`/`inReplyTo` 回复通道、`remote_wait` 可打断
 - 归档会话跳过、忙时暂存、并发待答队列、auto 绑定偏好
 
@@ -948,7 +948,7 @@ ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
 ### 22.3 权限
 
 `boardPolicyWriters` 配置项列出可写 `policy` 的节点（默认空 = 无人可写）。
-我们的部署设为 `['node-a']`：Kaya 写制度，sofia / mira 只读。
+我们的部署设为 `['node-a']`：Kaya 写制度，peer / peer2 只读。
 task / notice 所有节点可写。
 
 ### 22.4 工具
@@ -987,3 +987,17 @@ task / notice 所有节点可写。
 - 该客户端所在节点需把 `wake` 设为 `always`，否则 `expect-reply` 策略下消息不唤起智能体。
 - 为免模型误以为「不用回」，`expectReply === false` 且带 `correlationId` 时，framing 会明确写一句：
   「对方关闭了自动回信：只回显式调用 remote_reply 的内容，请务必用 remote_reply(...) 回复」。
+
+## 25. 别名落点偏移提醒与 from_session（v0.5.6）
+
+发给「节点/别名」的消息落到哪个会话，由接收端当刻的别名解析决定（auto 别名跟随活跃会话）。
+发送端事前不知道，事后也没看到实际落点——曾出现消息进错会话后整批跟过去。
+
+- **接收端文案带 `from_session`**：新消息、回复、上下文注入的消息末尾都多一行 `from_session: <会话ID>`，
+  接收方 agent 知道对方从哪个会话发来，回信可直接用 `节点/session:<id>`（不走别名）。
+- **回执带实际会话**：`remote_send` 回执文案（accepted / queued）多一行 `实际会话：<会话ID>`；
+  `remote_status` 也显示。
+- **偏移提醒**：按别名发送时，`send()` 用 `routing.lastDeliveredSession(node, alias, fromSession)`
+  取「上次落点」，写进 outbound 记录（`previousSession`）并随结果返回。回执落到的会话和上次不同时，
+  文案提示可用 `to:"<节点>/session:<上次会话>"` 重发（并让对方忽略上一条）。
+- 只对 `kind: alias` 目标生效；`节点/session:<id>` 与 inReplyTo 不走这套。

@@ -40,12 +40,12 @@
 同一个节点上可以挂多个别名，每个别名绑死一个会话——这样两条互不相干的对话
 就能各自独立，互不串台。
 
-**接收端**（例如 sofia 那台）的 `config.json`：
+**接收端**（例如 peer 那台）的 `config.json`：
 
 ```json
 {
   "agents": [
-    { "alias": "sofia",  "sessionId": "session-xxxx", "role": "主线路" },
+    { "alias": "peer",  "sessionId": "session-xxxx", "role": "主线路" },
     { "alias": "alpha",  "sessionId": "session-aaaa" },
     { "alias": "beta",   "sessionId": "session-bbbb" }
   ]
@@ -210,6 +210,9 @@ remote_spawn_session({ to: "node-b", task: "..." })               // 指定进�
 - 写 `ack: "none"` 可立即返回，不等回执。
 - `remote_status({ messageId })` 随时查某条消息的当前状态。
 - 重复回执按 `messageId` 去重，只显示一次。
+- 回执里会显示「实际会话：<会话ID>」——这次实际落到对方哪个会话。
+- 按别名发送时，若这次落到的会话和上次不同，会多一行 ⚠️ 提醒，并给出 `to:"节点/session:<上次会话>"` 的重发写法。
+- 接收到的消息末尾带 `from_session: <会话ID>`（发送方的会话），回信可直接 `节点/session:<id>`。
 
 ## 跨节点共享板
 
