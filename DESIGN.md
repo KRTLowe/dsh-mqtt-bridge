@@ -1001,3 +1001,17 @@ task / notice 所有节点可写。
   取「上次落点」，写进 outbound 记录（`previousSession`）并随结果返回。回执落到的会话和上次不同时，
   文案提示可用 `to:"<节点>/session:<上次会话>"` 重发（并让对方忽略上一条）。
 - 只对 `kind: alias` 目标生效；`节点/session:<id>` 与 inReplyTo 不走这套。
+
+## 26. 空闲自动唤醒（扳机，v0.5.7）
+
+长任务跑久了、上下文压缩几次后，agent 会忘记给对方回消息；DSH 自带的 goal 又会反复唤醒，粒度太粗。
+加一个由 agent 自己控制、按间隔提醒空闲会话的「扳机」。
+
+- 工具：`wake_arm({ minutes?, to?, note? })` / `wake_disarm()` / `wake_status()`，只在主会话可见。
+- 每个会话一条扳机：`{ sessionId, intervalMin, to, note, armedAt, lastFiredAt, firedCount }`，
+  存 `$DSH_HOME/mqtt-bridge/wakeups.json`（`lib/wakeup.js`），重启后恢复。
+- 检查循环 `startWakeLoop()` 每 30 秒跑一次 `tickWakeups()`：到点且会话 `agent.status !== 'running'`
+  才 `followup` 一条提示消息（source：`mqtt-bridge-wakeup` + `form: 'notice'`），提醒 agent 去问负责人有没有任务；
+  忙则跳过，空闲后补上。目标会话不在 live 时用 `activateSession` 恢复。
+- 默认 30 分钟一次（`minutes` 可调 1–1440）；反复提醒直到 agent 调 `wake_disarm()`。
+- 测试：`test/unit.mjs`（42/42）；顺带把测试跑法改为顺序 `await`，async 用例真正生效。

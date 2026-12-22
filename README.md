@@ -6,10 +6,11 @@
 
 - **零运行时依赖**：自带精简 MQTT 5 客户端（`lib/mqtt.js`），拷目录即可，目标机不需要 `npm install`。
 - **有配置面板**：DSH 设置页「远程桥」里改 broker/账号/别名，保存即热重载，带总开关。
-- **智能体工具**：`remote_agents` / `remote_send` / `remote_reply` / `remote_status` / `remote_wait` / `remote_spawn_session`；**只在主会话可见**，子智能体拿不到。
+- **智能体工具**：`remote_agents` / `remote_send` / `remote_reply` / `remote_status` / `remote_wait` / `remote_spawn_session` / `wake_arm` / `wake_disarm` / `wake_status`；**只在主会话可见**，子智能体拿不到。
 - **花名册**：每个节点把声明过的别名发布成 retained 状态，在线节点自动出现在系统提示里。
 - **跨节点共享板**：task / notice / policy 三类条目经 retained 主题同步，任何节点可查；制度只有授权节点（默认 Kaya）可写。
 - **会话自适应**：别名可绑 `auto`，跟着当前活跃会话走；会话归档/消失时自动改跟。
+- **空闲自动唤醒（扳机）**：`wake_arm` 开启后，会话空闲时按间隔（默认 30 分钟）自动唤起，提醒 agent 给负责人发消息确认有没有任务；`wake_disarm` 关闭，重启不丢。
 - **密码安全**：存 `ctx.credentials`，配置文件里没有明文。
 
 | 面板 | 截图 |
@@ -23,8 +24,8 @@
 
 | 项 | 值 |
 |---|---|
-| Broker | `mqtts://mqtt.broker-host.cn:8883`（EMQX 5.8.9 + Let's Encrypt，broker-host 云主机） |
-| 节点 | `node-a`（别名 `lead`）、`node-b`（别名 `sofia`） |
+| Broker | `mqtts://mqtt.example.com:8883`（EMQX 5.8.9 + Let's Encrypt，broker-host 云主机） |
+| 节点 | `node-a`（别名 `lead`）、`node-b`（别名 `peer`） |
 | 密码 | 存 `ctx.credentials`（grant 记录 `mqtt-bridge/<nodeId>`） |
 | 文档 | [broker-host 配置步骤](docs/EMQX.md) · [完整用法](docs/DETAIL.md) |
 
@@ -43,7 +44,8 @@ lib/
   delivery.js       # 唤起链路（followup / resume / create / flush）+ 并发控制
   egress.js         # 会话事件 → 回执与自动回信
   roster.js         # 状态发布、花名册聚合、系统提示摘要
-  tools.js          # 五个智能体工具
+  tools.js          # 智能体工具（remote_* / board_* / wake_*）
+  wakeup.js         # 空闲自动唤醒扳机的持久化存储
   http.js           # 面板接口（owner only）
 client.js           # 配置面板（settings.section + plugins.bundle.config）
 test/               # 单测、MQTT 冒烟、客户端冒烟、端到端

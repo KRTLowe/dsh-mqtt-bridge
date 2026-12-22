@@ -17,19 +17,14 @@ const { Bridge } = await import('../lib/bridge.js')
 const { MqttConnection } = await import('../lib/mqtt.js')
 const { RoutingStore } = await import('../lib/routing.js')
 const { BoardStore, makeBoardId } = await import('../lib/board.js')
+const { WakeupStore } = await import('../lib/wakeup.js')
 const { registerTools } = await import('../lib/tools.js')
 const { buildUserMessage } = await import('../lib/delivery.js')
 
 const results = []
+const tests = []
 function check(name, fn) {
-  try {
-    fn()
-    results.push({ name, ok: true })
-    console.log(`PASS  ${name}`)
-  } catch (error) {
-    results.push({ name, ok: false, detail: String(error?.message || error) })
-    console.log(`FAIL  ${name}: ${String(error?.message || error)}`)
-  }
+  tests.push({ name, fn })
 }
 
 check('nodeId 推导与清洗', () => {
@@ -239,7 +234,7 @@ check('MqttConnection：socket 丢失时 publish 立即失败并触发重连', a
   conn.stopped = false
   conn.state = 'connected'
   conn.socket = null
-  await assert.rejects(() => conn.publish('a/b', 'x', { qos: 1 }), /socket missing|connection lost/)
+  assert.throws(() => conn.publish('a/b', 'x', { qos: 1 }), /socket missing|connection lost/)
   assert.equal(conn.state, 'reconnecting', 'socket 丢失应触发重连状态')
   conn.stop()
 })
@@ -580,7 +575,7 @@ check('工具：子智能体看不到跨机工具（when=false）', () => {
   }
   registerTools(bridge)
   const names = defs.map((d) => d.name)
-  for (const name of ['remote_agents', 'remote_send', 'remote_reply', 'remote_wait', 'remote_status', 'remote_spawn_session', 'board_list', 'board_get', 'board_create', 'board_update', 'board_delete']) {
+  for (const name of ['remote_agents', 'remote_send', 'remote_reply', 'remote_wait', 'remote_status', 'remote_spawn_session', 'board_list', 'board_get', 'board_create', 'board_update', 'board_delete', 'wake_arm', 'wake_disarm', 'wake_status']) {
     assert.ok(names.includes(name), `缺少工具 ${name}`)
   }
   defs.forEach((definition, index) => {
@@ -623,6 +618,108 @@ check('BoardStore：policy 只有授权节点能写', () => {
   assert.match(denied.reason, /policy-write-forbidden/)
   assert.equal(store.apply({ ...policy, updatedBy: 'node-a' }).ok, true)
 })
+
+check('WakeupStore：扳机落盘、读回与删除', () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'wake-')), 'wakeups.json')
+  const store = new WakeupStore({ file })
+  store.load()
+  store.set({ sessionId: 's1', intervalMin: 30, to: 'node-b/boss', note: '问问', armedAt: 1000 })
+  assert.equal(store.get('s1').intervalMin, 30)
+  const again = new WakeupStore({ file })
+  again.load()
+  assert.equal(again.get('s1').to, 'node-b/boss')
+  assert.equal(again.list().length, 1)
+  assert.equal(again.remove('s1'), true)
+  assert.equal(again.get('s1'), undefined)
+})
+
+check('Bridge：空闲唤醒扳机 arm / status / disarm', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'wake-'))
+  const bridge = new Bridge({}, { version: 'test', profile: 'web' })
+  bridge.wakeups = new WakeupStore({ file: join(dir, 'wakeups.json') })
+  bridge.wakeups.load()
+  assert.equal(bridge.wakeStatus('s1').armed, false)
+  const record = bridge.armWake('s1', { minutes: 15, to: 'node-b/boss', note: '问问' })
+  assert.equal(record.intervalMin, 15)
+  assert.equal(record.to, 'node-b/boss')
+  assert.equal(bridge.wakeStatus('s1').armed, true)
+  assert.equal(bridge.disarmWake('s1'), true)
+  assert.equal(bridge.disarmWake('s1'), false)
+  assert.equal(bridge.wakeStatus('s1').armed, false)
+  assert.throws(() => bridge.armWake('s1', { minutes: 0 }), /minutes/)
+})
+
+check('Bridge：到点且会话空闲才自动唤醒（忙时跳过）', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'wake-'))
+  const bridge = new Bridge({}, { version: 'test', profile: 'web' })
+  bridge.wakeups = new WakeupStore({ file: join(dir, 'wakeups.json') })
+  bridge.wakeups.load()
+  const calls = []
+  const agent = { id: 'session-w', status: 'idle', followup: (message) => { calls.push(message) }, session: { id: 'session-w' } }
+  bridge.ctx.agents = { get: (id) => (id === 'session-w' ? agent : undefined) }
+  bridge.ctx.sessions = { flush: async () => true, get: () => undefined }
+  bridge.armWake('session-w', { minutes: 30, to: 'node-b/boss', note: '问问有没有新任务' })
+  const t0 = Date.now()
+  await bridge.tickWakeups(t0)
+  assert.equal(calls.length, 0, '未到点不应触发')
+  await bridge.tickWakeups(t0 + 31 * 60 * 1000)
+  assert.equal(calls.length, 1, '到点且空闲应唤起')
+  const text = calls[0].content[0].text
+  assert.match(text, /空闲自动唤醒/)
+  assert.match(text, /node-b\/boss/)
+  assert.match(text, /问问有没有新任务/)
+  assert.equal(calls[0].source.kind, 'mqtt-bridge-wakeup')
+  // 忙时不打断
+  agent.status = 'running'
+  await bridge.tickWakeups(t0 + 62 * 60 * 1000)
+  assert.equal(calls.length, 1, '会话忙时不应唤起')
+  // 空闲后补上
+  agent.status = 'idle'
+  await bridge.tickWakeups(t0 + 63 * 60 * 1000)
+  assert.equal(calls.length, 2, '空闲后应补上这次提醒')
+  // 关闭后不再提醒
+  bridge.disarmWake('session-w')
+  await bridge.tickWakeups(t0 + 200 * 60 * 1000)
+  assert.equal(calls.length, 2)
+})
+
+check('工具：wake_arm / wake_status / wake_disarm', async () => {
+  const defs = []
+  const ctx = { tools: { register: (d) => { defs.push(d); return () => {} } } }
+  let armed = false
+  const bridge = {
+    ctx,
+    config: {},
+    isSubagent: () => false,
+    noteToolSession() {},
+    armWake: () => { armed = true; return { sessionId: 's1', intervalMin: 30 } },
+    wakeStatus: () => ({ armed }),
+    disarmWake: () => { const was = armed; armed = false; return was },
+  }
+  registerTools(bridge)
+  const arm = defs.find((d) => d.name === 'wake_arm')
+  const status = defs.find((d) => d.name === 'wake_status')
+  const disarm = defs.find((d) => d.name === 'wake_disarm')
+  assert.ok(arm && status && disarm, '三个 wake 工具应已注册')
+  await arm.execute({ minutes: 30 }, { agent: { id: 's1' } })
+  const s1 = await status.execute({}, { agent: { id: 's1' } })
+  assert.match(s1.text, /"armed": true/)
+  await disarm.execute({}, { agent: { id: 's1' } })
+  const s2 = await status.execute({}, { agent: { id: 's1' } })
+  assert.match(s2.text, /"armed": false/)
+})
+
+// 顺序执行所有 check（包括 async）：每个都 await 完再跑下一个，失败也能被收集。
+for (const { name, fn } of tests) {
+  try {
+    await fn()
+    results.push({ name, ok: true })
+    console.log(`PASS  ${name}`)
+  } catch (error) {
+    results.push({ name, ok: false, detail: String(error?.message || error) })
+    console.log(`FAIL  ${name}: ${String(error?.message || error)}`)
+  }
+}
 
 const failed = results.filter((item) => !item.ok)
 console.log(`\n=== ${results.length - failed.length}/${results.length} passed`)

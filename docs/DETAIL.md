@@ -233,3 +233,20 @@ board_create({ kind: "task", title: "…", body: "…", status: "todo" })
 ```
 
 同步靠 retained 主题 `dsh/v1/board/<kind>/<id>`，重启/断线后自动补齐；本机落盘 `board.json`。
+
+## 空闲自动唤醒（扳机）
+
+长任务跑久了、上下文压缩几次后，agent 可能忘记回消息；goal 又会反复唤醒。扳机补这个缺口：
+
+- `wake_arm({ minutes?, to?, note? })`：给当前会话装一个「空闲自动唤醒」扳机（`minutes` 默认 30，范围 1–1440）。
+  - `to`：到点后建议发消息的地址（可选，如 `node-a/lead`）
+  - `note`：补充说明（可选，会放在唤起提示里）
+- `wake_disarm()`：关闭当前会话的扳机。
+- `wake_status()`：查看当前会话的扳机状态（是否开启、间隔、下次还有多久）。
+
+行为：
+
+- 每 30 秒检查一次；**到点且会话空闲**（没有正在跑的回合）才唤起；忙时跳过，空闲后补上。
+- 唤起方式：给会话 `followup` 一条「空闲自动唤醒」提示（source 是 `mqtt-bridge-wakeup` 的 notice，不是用户消息）。
+- 反复提醒直到 `wake_disarm()`；扳机存 `$DSH_HOME/mqtt-bridge/wakeups.json`，DSH 重启后还在。
+- 只能装在主会话（子智能体拿不到这些工具）。
